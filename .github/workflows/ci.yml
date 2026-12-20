@@ -156,7 +156,7 @@ jobs:
           VERSION: ${{ needs.version-gate.outputs.version }}
         run: |
           mkdir -p release
-          pnpm --filter @lsby/dafny-wasm pack --pack-destination ../../release
+          (cd packages/core && pnpm pack --pack-destination ../../release)
           cp -r packages/playground/dist "$RUNNER_TEMP/dafny-wasm-playground-$VERSION"
           (cd "$RUNNER_TEMP" && zip -qr "$GITHUB_WORKSPACE/release/dafny-wasm-playground-$VERSION.zip" "dafny-wasm-playground-$VERSION")
           (cd release && sha256sum -- *.tgz *.zip > SHA256SUMS)
