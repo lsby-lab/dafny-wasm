@@ -224,7 +224,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-          registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - run: npm install -g npm@latest
       - name: Publish @lsby/dafny-wasm
@@ -237,7 +236,7 @@ jobs:
             echo "@lsby/dafny-wasm@${VERSION} already exists on npm; skipping."
             exit 0
           fi
-          npm publish release/*.tgz --access public
+          npm publish ./release/*.tgz --access public
 
   deploy-pages:
     name: Deploy playground to GitHub Pages
