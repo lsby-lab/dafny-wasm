@@ -1,0 +1,21 @@
+{
+  "name": "@lsby/dafny-wasm",
+  "version": "0.1.0",
+  "description": "Dafny verification on WebAssembly for Node.js and browsers",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=22" },
+  "exports": {
+    ".": { "types": "./src/index.d.ts", "default": "./src/node.js" },
+    "./browser": { "types": "./src/index.d.ts", "default": "./src/browser.js" },
+    "./runtime/*": "./runtime/*"
+  },
+  "files": ["src", "runtime", "THIRD-PARTY-NOTICES.md", "licenses"],
+  "scripts": {
+    "runtime:fetch": "node tools/fetch-runtime.mjs",
+    "test": "node --test test/*.test.mjs",
+    "prepack": "node tools/fetch-runtime.mjs --check"
+  },
+  "dependencies": { "z3-solver": "4.16.0" },
+  "devDependencies": { "playwright-core": "1.61.1" }
+}
