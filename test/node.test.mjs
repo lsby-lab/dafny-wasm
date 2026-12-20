@@ -4,7 +4,16 @@ import { createVerifier } from '@lsby/dafny-wasm'
 import { 正确程序, 错误程序 } from './programs.mjs'
 
 test('Node verifies loop invariants and locates a failed precondition', { timeout: 60000 }, async () => {
-  let 验证器 = await createVerifier()
+  let 原路径 = process.env.PATH
+  let 验证器
+  try {
+    process.env.PATH = ''
+    await assert.rejects(createVerifier({ backend: 'native' }), /not installed/)
+    验证器 = await createVerifier()
+  } finally {
+    if (原路径 === undefined) delete process.env.PATH
+    else process.env.PATH = 原路径
+  }
   try {
     let [正确, 错误, 语法错误] = await Promise.all([
       验证器.verify(正确程序),

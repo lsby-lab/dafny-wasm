@@ -1,10 +1,16 @@
 # dafny-wasm
 
-在 Node.js 和浏览器中运行 Dafny 验证器。输入普通 Dafny 源码，返回验证结论及带行列号的诊断。两个入口都在各自的 Worker 中运行 Dafny、Boogie 和 Z3。
+在 Node.js 和浏览器中运行 Dafny 验证器。输入普通 Dafny 源码，返回验证结论及带行列号的诊断。Node 可调用本机 Dafny，WASM 验证在 Worker 中执行。
 
 ## Node.js
 
-安装本地打包得到的 `lsby-dafny-wasm-*.tgz` 后，用 Node.js 运行：
+```sh
+npm install @lsby/dafny-wasm
+```
+
+Node 默认在 PATH 中寻找官方 Dafny，找不到时启动 WASM。可以用 `createVerifier({ backend: 'wasm' })` 固定使用 WASM，或用 `createVerifier({ backend: 'native', dafnyPath })` 指定本机可执行文件。原生后端需要支持 JSON 诊断的 Dafny CLI。
+
+`verify` 用法如下。
 
 ```js
 import { createVerifier } from '@lsby/dafny-wasm'
@@ -24,7 +30,7 @@ try {
 }
 ```
 
-验证器可复用。同一会话中的请求依次执行。可用 `timeLimitSeconds` 设置每条验证义务的时限，或用 `counterexamples: true` 请求反例。用完调用 `dispose()` 释放 Worker。
+验证器可复用。同一会话中的请求依次执行。可用 `timeLimitSeconds` 设置每条验证义务的时限，或用 `counterexamples: true` 请求反例。用完调用 `dispose()` 释放会话。原生 Dafny 的反例附在诊断文本里，WASM 将反例作为结构化数据返回。
 
 ## 浏览器
 
@@ -51,7 +57,7 @@ pnpm test
 pnpm pack
 ```
 
-也可以把 `DAFNY_CHROMIUM_PATH` 设为本机 Chromium 或 Chrome 的可执行文件路径。测试覆盖 Node 和 Chromium 的循环不变式、失败前置条件与诊断行号。第一版的验证入口接收单文件源码。
+可以把 `DAFNY_CHROMIUM_PATH` 设为本机 Chromium 或 Chrome 的可执行文件路径。设置 `DAFNY_NATIVE_PATH` 后，测试也会验证原生选择和诊断。验证入口接收单文件源码。
 
 `runtime:fetch` 按 `runtime-lock.json` 校验每个上游产物的 SHA-256。社区站点更新后，如果当前产物的字节已经改变，下载会报错。已生成的安装包含有这批运行时文件，可离线复用这些文件。
 

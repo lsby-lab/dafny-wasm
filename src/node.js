@@ -1,5 +1,5 @@
 import { Worker } from 'node:worker_threads'
-import { 打开验证器 } from './session.js'
+import { 创建原生会话, 查找Dafny } from './native.js'
 
 function 创建工作线程(地址) {
   let 运行时 = new URL('.', 地址)
@@ -29,5 +29,15 @@ function 创建工作线程(地址) {
 }
 
 export async function createVerifier(选项 = {}) {
+  let { backend = 'auto', dafnyPath } = 选项
+  if (backend !== 'auto' && backend !== 'native' && backend !== 'wasm') {
+    throw new TypeError('Unknown Dafny backend: ' + backend)
+  }
+  if (backend !== 'wasm') {
+    let 路径 = await 查找Dafny(dafnyPath)
+    if (路径 !== null) return 创建原生会话(路径)
+    if (backend === 'native') throw new Error('Dafny is not installed on PATH.')
+  }
+  let { 打开验证器 } = await import('./session.js')
   return 打开验证器(创建工作线程, 选项)
 }

@@ -11,6 +11,7 @@ test('Chromium loads the local package and verifies Dafny inside a worker', { ti
   let 可用路径 = new Set([
     '/src/browser.js',
     '/src/session.js',
+    '/src/verification-session.js',
     ...Object.keys(运行时文件).map((文件) => '/runtime/' + 文件),
   ])
   let 服务 = createServer(async (请求, 响应) => {
