@@ -1,0 +1,21 @@
+{
+  "name": "@lsby/dafny-wasm-playground",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "node test.mjs"
+  },
+  "dependencies": {
+    "@lsby/dafny-wasm": "workspace:*",
+    "bignumber.js": "^9.1.2",
+    "monaco-editor": "^0.52.2"
+  },
+  "devDependencies": {
+    "playwright-core": "1.61.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.0"
+  }
+}

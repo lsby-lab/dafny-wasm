@@ -1,22 +1,18 @@
 {
-  "name": "@lsby/dafny-wasm",
-  "version": "0.1.1",
-  "description": "Dafny verification on WebAssembly for Node.js and browsers",
+  "name": "dafny-wasm-monorepo",
+  "private": true,
   "type": "module",
-  "license": "MIT",
-  "repository": { "type": "git", "url": "git+https://github.com/lsby-lab/dafny-wasm.git" },
-  "engines": { "node": ">=22" },
-  "exports": {
-    ".": { "types": "./src/node.d.ts", "default": "./src/node.js" },
-    "./browser": { "types": "./src/index.d.ts", "default": "./src/browser.js" },
-    "./runtime/*": "./runtime/*"
+  "packageManager": "pnpm@9.5.0",
+  "engines": {
+    "node": ">=22",
+    "pnpm": ">=9"
   },
-  "files": ["src", "runtime", "THIRD-PARTY-NOTICES.md", "licenses"],
   "scripts": {
-    "runtime:fetch": "node tools/fetch-runtime.mjs",
-    "test": "node --test test/*.test.mjs",
-    "prepack": "node tools/fetch-runtime.mjs --check"
-  },
-  "dependencies": { "z3-solver": "4.16.0" },
-  "devDependencies": { "playwright-core": "1.61.1" }
+    "runtime:fetch": "pnpm --filter @lsby/dafny-wasm runtime:fetch",
+    "test": "pnpm --filter @lsby/dafny-wasm test",
+    "pack:core": "pnpm --filter @lsby/dafny-wasm pack",
+    "dev:playground": "pnpm --filter @lsby/dafny-wasm-playground dev",
+    "build:playground": "pnpm --filter @lsby/dafny-wasm-playground build",
+    "test:playground": "pnpm --filter @lsby/dafny-wasm-playground test"
+  }
 }

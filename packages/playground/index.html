@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dafny WASM Playground</title>
+    <script>
+      if (!window.crossOriginIsolated && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.register('./coi-serviceworker.js').then((reg) => {
+          if (reg.installing || reg.waiting) {
+            navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload(), { once: true })
+          }
+        }).catch(() => {})
+      }
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

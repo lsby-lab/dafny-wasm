@@ -1,6 +1,8 @@
 export type {
+  CompileToJsResult,
   CounterexampleState,
   Diagnostic,
+  ProgressDetail,
   VerifyOptions,
 } from './index.js'
 

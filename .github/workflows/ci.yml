@@ -1,17 +1,83 @@
-name: CI
+name: Release CI
 
 on:
   push:
     branches: [main]
-  pull_request:
-  workflow_call:
+    paths: ['packages/core/package.json']
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  version-gate:
+    name: Check version change
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync, readFileSync } from 'node:fs'
+          import { execFileSync } from 'node:child_process'
+
+          const version = JSON.parse(readFileSync('packages/core/package.json', 'utf8')).version
+          const semverRe = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
+          if (typeof version !== 'string' || !semverRe.test(version)) {
+            throw new Error('packages/core/package.json version must be a valid semantic version')
+          }
+
+          const git = (...args) =>
+            execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+
+          let prevVersion = null
+          if (process.env.EVENT_NAME === 'push') {
+            try {
+              const prevPkg = git('show', 'HEAD~1:packages/core/package.json')
+              prevVersion = JSON.parse(prevPkg).version
+            } catch {}
+            if (prevVersion === version) {
+              console.log(`Version ${version} did not change on this commit; skipping CI and release.`)
+              appendFileSync(process.env.GITHUB_OUTPUT, `should_run=false\nversion=${version}\ntag=v${version}\n`)
+              process.exit(0)
+            }
+          }
+
+          let tagged = null
+          try {
+            tagged = git('rev-list', '--max-count=1', `refs/tags/v${version}`)
+          } catch {}
+          const head = git('rev-parse', 'HEAD')
+          if (tagged !== null && tagged !== head) {
+            throw new Error(`Tag v${version} already points to another commit. Bump packages/core/package.json version.`)
+          }
+
+          console.log(`Version changed (${prevVersion ?? 'manual'} -> ${version}); running verification and release.`)
+          appendFileSync(process.env.GITHUB_OUTPUT, `should_run=true\nversion=${version}\ntag=v${version}\n`)
+          NODE
+
   verify:
-    name: Dafny on ${{ matrix.os }} / Node ${{ matrix.node }}
+    name: Verify on ${{ matrix.os }} / Node ${{ matrix.node }}
+    needs: version-gate
+    if: needs.version-gate.outputs.should_run == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -38,7 +104,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm runtime:fetch
       - name: Install Chromium
-        run: pnpm exec playwright-core install --with-deps chromium
+        run: pnpm --filter @lsby/dafny-wasm exec playwright-core install --with-deps chromium
       - name: Install official Dafny
         shell: pwsh
         env:
@@ -64,4 +130,135 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Add-Content -LiteralPath $env:GITHUB_ENV -Value "DAFNY_NATIVE_PATH=$executable"
       - run: pnpm test
-      - run: npm pack --silent
+      - run: pnpm build:playground
+      - run: pnpm test:playground
+
+  package:
+    name: Build release & playground artifacts
+    needs: [version-gate, verify]
+    if: needs.version-gate.outputs.should_run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm install --global pnpm@9.5.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm runtime:fetch
+      - run: pnpm build:playground
+      - name: Pack npm tarball and playground zip
+        env:
+          VERSION: ${{ needs.version-gate.outputs.version }}
+        run: |
+          mkdir -p release
+          pnpm --filter @lsby/dafny-wasm pack --pack-destination ../../release
+          cp -r packages/playground/dist "$RUNNER_TEMP/dafny-wasm-playground-$VERSION"
+          (cd "$RUNNER_TEMP" && zip -qr "$GITHUB_WORKSPACE/release/dafny-wasm-playground-$VERSION.zip" "dafny-wasm-playground-$VERSION")
+          (cd release && sha256sum -- *.tgz *.zip > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts-${{ github.sha }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: playground-dist-${{ github.sha }}
+          path: packages/playground/dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Create GitHub Release
+    needs: [version-gate, verify, package]
+    if: needs.version-gate.outputs.should_run == 'true' && github.repository == 'lsby-lab/dafny-wasm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-artifacts-${{ github.sha }}
+          path: release
+      - name: Verify checksums and create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.version-gate.outputs.tag }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum --check SHA256SUMS)
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists; skipping."
+            exit 0
+          fi
+          prerelease=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then prerelease+=(--prerelease); fi
+          gh release create "$RELEASE_TAG" release/*.tgz release/*.zip release/SHA256SUMS \
+            --target "$TARGET_SHA" --title "$RELEASE_TAG" --generate-notes "${prerelease[@]}"
+
+  publish-npm:
+    name: Publish to npm
+    needs: [version-gate, verify, package, release]
+    if: needs.version-gate.outputs.should_run == 'true' && github.repository == 'lsby-lab/dafny-wasm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-artifacts-${{ github.sha }}
+          path: release
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - run: npm install -g npm@latest
+      - name: Publish @lsby/dafny-wasm
+        env:
+          VERSION: ${{ needs.version-gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum --check SHA256SUMS)
+          if npm view "@lsby/dafny-wasm@${VERSION}" version >/dev/null 2>&1; then
+            echo "@lsby/dafny-wasm@${VERSION} already exists on npm; skipping."
+            exit 0
+          fi
+          npm publish release/*.tgz --access public
+
+  deploy-pages:
+    name: Deploy playground to GitHub Pages
+    needs: [version-gate, verify, package, release]
+    if: needs.version-gate.outputs.should_run == 'true' && github.repository == 'lsby-lab/dafny-wasm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: playground-dist-${{ github.sha }}
+          path: site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4

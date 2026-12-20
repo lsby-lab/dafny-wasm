@@ -1,6 +1,14 @@
+export type ProgressDetail = {
+  stage: string
+  loadedBytes: number
+  totalBytes: number
+}
+
 export type CreateVerifierOptions = {
   /** Directory containing the runtime assets. Node accepts local file URLs. */
   runtimeUrl?: string | URL
+  /** Progress updates while downloading and starting the browser WASM runtime. */
+  onProgress?: (detail: ProgressDetail) => void
 }
 
 export type VerifyOptions = {
@@ -35,8 +43,20 @@ export type VerifyResult = {
   smtExchangeCount: number
 }
 
+export type CompileToJsResult = {
+  ok: boolean
+  stage: string
+  hasMain: boolean
+  js: string
+  callToMain: string
+  errorCount: number
+  diagnostics: Diagnostic[]
+}
+
 export type Verifier = {
   verify(source: string, options?: VerifyOptions): Promise<VerifyResult>
+  compileToJs(source: string): Promise<CompileToJsResult>
+  cancel(): void
   dispose(): void
 }
 
