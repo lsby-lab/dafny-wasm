@@ -1,5 +1,0 @@
-* text=auto eol=lf
-*.wasm binary
-*.tgz binary
-*.zip binary
-*.ttf binary
