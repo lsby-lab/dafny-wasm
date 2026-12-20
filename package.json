@@ -8,11 +8,22 @@
     "pnpm": ">=9"
   },
   "scripts": {
+    "prepare": "husky",
     "runtime:fetch": "pnpm --filter @lsby/dafny-wasm runtime:fetch",
     "test": "pnpm --filter @lsby/dafny-wasm test",
     "pack:core": "pnpm --filter @lsby/dafny-wasm pack",
     "dev:playground": "pnpm --filter @lsby/dafny-wasm-playground dev",
     "build:playground": "pnpm --filter @lsby/dafny-wasm-playground build",
     "test:playground": "pnpm --filter @lsby/dafny-wasm-playground test"
+  },
+  "lint-staged": {
+    "*.{js,mjs,cjs,ts,mts,cts,json,css,html,md,yml,yaml}": [
+      "prettier --write"
+    ]
+  },
+  "devDependencies": {
+    "husky": "^9.1.7",
+    "lint-staged": "^15.5.0",
+    "prettier": "^3.7.4"
   }
 }
