@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Dafny on ${{ matrix.os }} / Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            node: '22'
+            asset: dafny-4.11.0-x64-ubuntu-22.04.zip
+            sha256: a46a9ff7cdd720f7955854c78e95df13f4cfe6b80691b05f8654fe19e8267179
+          - os: windows-2022
+            node: '24'
+            asset: dafny-4.11.0-x64-windows-2022.zip
+            sha256: 3653f05a111ca21e234709ea7b25ce96083fd6c6f10484256ba54110dbc0654d
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - run: npm install --global pnpm@9.5.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm runtime:fetch
+      - name: Install Chromium
+        run: pnpm exec playwright-core install --with-deps chromium
+      - name: Install official Dafny
+        shell: pwsh
+        env:
+          DAFNY_ARCHIVE: ${{ matrix.asset }}
+          DAFNY_SHA256: ${{ matrix.sha256 }}
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP $env:DAFNY_ARCHIVE
+          $destination = Join-Path $env:RUNNER_TEMP 'official-dafny'
+          $release = 'https://github.com/dafny-lang/dafny/releases/download/v4.11.0/'
+          Invoke-WebRequest -Uri ($release + $env:DAFNY_ARCHIVE) -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $env:DAFNY_SHA256) {
+            throw 'Official Dafny archive checksum does not match.'
+          }
+          if ($IsWindows) {
+            Expand-Archive -LiteralPath $archive -DestinationPath $destination
+            $executable = Join-Path $destination 'dafny/Dafny.exe'
+          } else {
+            unzip -q $archive -d $destination
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $executable = Join-Path $destination 'dafny/dafny'
+          }
+          & $executable --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "DAFNY_NATIVE_PATH=$executable"
+      - run: pnpm test
+      - run: npm pack --silent

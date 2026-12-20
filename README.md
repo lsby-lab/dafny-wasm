@@ -64,3 +64,9 @@ pnpm pack
 ## 上游实现
 
 复用 [dafny-verify-browser](https://github.com/rupnikj/dafny-verify-browser/tree/7a7d1b16431336ea191c67e1cadb8f514eab0806) 的 .NET WASM 构建、Dafny 兼容补丁、Boogie 求解器连接和浏览器 Worker。Node 入口复用同一套 .NET 程序集，在 Node Worker 中接入对应版本的 Z3。上游仓库记录了从固定源码构建运行时的方法。第三方许可见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 和 `licenses/`。
+
+## 持续集成与发布
+
+GitHub Actions 在合并请求和 `main` 更新时验证 Windows、Linux 上的原生 Dafny、Node WASM 和 Chromium，并检查 npm 打包。同名版本标签触发发布流程，例如 `package.json` 的版本为 `1.2.3` 时使用标签 `v1.2.3`。流程通过验证后用 npm Trusted Publishing 发布。
+
+在 npm 包的设置里添加 GitHub Actions Trusted Publisher，组织填 `lsby-lab`，仓库填 `dafny-wasm`，工作流文件填 `publish.yml`，环境留空，并允许 `npm publish`。

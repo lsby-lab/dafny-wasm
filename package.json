@@ -4,6 +4,7 @@
   "description": "Dafny verification on WebAssembly for Node.js and browsers",
   "type": "module",
   "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/lsby-lab/dafny-wasm.git" },
   "engines": { "node": ">=22" },
   "exports": {
     ".": { "types": "./src/node.d.ts", "default": "./src/node.js" },
