@@ -8,7 +8,8 @@ export class 文件表 {
   文档 = new Map()
   #附加 = new Map()
   #地址 = new Map()
-  #前缀 = 'file://'
+  // 客户端对每个目录的写法，不带结尾的斜杠。盘符大小写和转义方式因客户端而异。
+  #目录 = new Map([['', 'file://']])
   #有盘符 = false
 
   constructor(读取文件) {
@@ -19,22 +20,35 @@ export class 文件表 {
   名称(uri) {
     let 匹配 = /^([a-z][\w+.-]*:(?:\/\/[^/]*)?)(\/?.*)$/i.exec(uri)
     if (匹配 === null) return null
-    let 路径 = decodeURIComponent(匹配[2].replace(/[?#].*$/, '')).replace(/^\/+/, '')
+    let 原文 = 匹配[2].replace(/[?#].*$/, '').replace(/^\/+/, '')
+    let 路径 = decodeURIComponent(原文)
     if (路径.toLowerCase().endsWith('.dfy') === false) return null
-    this.#前缀 = 匹配[1]
     this.#有盘符 = /^[a-z]:\//i.test(路径)
     if (this.#有盘符 === true) 路径 = 路径[0].toLowerCase() + 路径.slice(2)
-    this.#地址.set(路径, this.#地址.get(路径) ?? uri)
+    if (this.#地址.has(路径) === false) {
+      this.#地址.set(路径, uri)
+      this.#记录目录(匹配[1], 原文.split('/'), 路径.split('/'))
+    }
     return 路径
   }
 
-  /** 客户端用过的地址优先，写法才会与客户端一致。 */
+  #记录目录(前缀, 原段, 段) {
+    this.#目录.set('', 前缀)
+    for (let 数量 = 1; 数量 < 段.length; 数量++) {
+      this.#目录.set(段.slice(0, 数量).join('/'), [前缀, ...原段.slice(0, 数量)].join('/'))
+    }
+  }
+
+  /** 写法与客户端一致：用过的地址直接返回，其他文件沿用最近一层目录的写法。 */
   地址(名称) {
     let 已知 = this.#地址.get(名称)
     if (已知 !== undefined) return 已知
-    let 段 = 名称.split('/').map(encodeURIComponent)
-    if (this.#有盘符 === true) 段[0] += '%3A'
-    return this.#前缀 + '/' + 段.join('/')
+    let 段 = 名称.split('/')
+    let 数量 = 段.length - 1
+    while (this.#目录.has(段.slice(0, 数量).join('/')) === false) 数量--
+    let 其余 = 段.slice(数量).map(encodeURIComponent)
+    if (数量 === 0 && this.#有盘符 === true) 其余[0] += '%3A'
+    return [this.#目录.get(段.slice(0, 数量).join('/')), ...其余].join('/')
   }
 
   打开(名称, uri, 文档) {
