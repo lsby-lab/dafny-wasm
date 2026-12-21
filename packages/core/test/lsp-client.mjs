@@ -27,12 +27,19 @@ export async function 启动客户端(rootUri, { capabilities = {}, initializati
   })
   连接.onNotification('window/logMessage', ({ message }) => 日志.push(message))
   连接.listen()
-  let 能力 = await 连接.sendRequest('initialize', {
+  let 初始化 = 连接.sendRequest('initialize', {
     processId: process.pid,
     rootUri,
     capabilities,
     initializationOptions,
   })
+  // 服务器没能启动时请求不会得到应答，需要直接报告退出。
+  let 能力 = await Promise.race([
+    初始化,
+    已退出.then((退出码) => {
+      throw new Error('The language server exited during startup with code ' + 退出码)
+    }),
+  ])
   await 连接.sendNotification('initialized', {})
 
   let 版本 = 0
