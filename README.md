@@ -83,7 +83,7 @@ pnpm pack
 
 `packages/core/runtime/` 由 `packages/core/dotnet/` 里的 C# 源码和固定版本的 Dafny 构建，不提交到仓库。`runtime:fetch` 计算这些源码的摘要，从本仓库标签为 `runtime-<摘要>` 的 GitHub Release 下载对应的运行时，并按包内清单校验每个文件。设置 `DAFNY_WASM_RUNTIME_URL` 可以改用镜像。
 
-修改 C# 源码、补丁或构建脚本后摘要会改变。推送分支后，Runtime 工作流会构建、测试并发布新的运行时，之后即可用 `runtime:fetch` 取得。也可以在本地构建，需要 .NET SDK 8.0.424 和 `wasm-tools`：
+修改 C# 源码、补丁或构建脚本后摘要会改变。推送分支后，GitHub Actions 会构建、测试并发布新的运行时，之后即可用 `runtime:fetch` 取得。也可以在本地构建，需要 .NET SDK 8.0.424 和 `wasm-tools`：
 
 ```sh
 cd packages/core/dotnet && dotnet workload install wasm-tools --skip-manifest-update && cd -
@@ -98,6 +98,6 @@ pnpm runtime:build
 
 ## 持续集成与发布
 
-`packages/core/package.json` 的版本号在 `main` 上变化时，GitHub Actions 会准备运行时，在 Windows 和 Linux 上验证原生 Dafny、Node WASM 和 Chromium，然后创建 GitHub Release、用 npm Trusted Publishing 发布并部署演示站点。
+推送影响运行时的改动或 `packages/core/package.json` 时，GitHub Actions 会先准备运行时。在 `main` 上，如果 `package.json` 里的版本还没有对应的 `v<版本>` 标签，接着就在 Windows 和 Linux 上验证原生 Dafny、Node WASM 和 Chromium，然后创建 GitHub Release、用 npm Trusted Publishing 发布并部署演示站点。
 
 在 npm 包的设置里添加 GitHub Actions Trusted Publisher，组织填 `lsby-lab`，仓库填 `dafny-wasm`，工作流文件填 `ci.yml`，环境留空，并允许 `npm publish`。

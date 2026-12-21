@@ -1,9 +1,17 @@
-name: Release CI
+name: CI
 
 on:
   push:
-    branches: [main]
-    paths: ['packages/core/package.json']
+    branches: ['**']
+    # 决定运行时内容的文件，以及版本号所在的 package.json。
+    paths:
+      - 'packages/core/dotnet/**'
+      - 'packages/core/src/z3-eval.js'
+      - 'packages/core/src/z3-solvers.js'
+      - 'packages/core/tools/build-runtime.mjs'
+      - 'packages/core/tools/runtime-files.mjs'
+      - 'packages/core/package.json'
+      - '.github/workflows/ci.yml'
   workflow_dispatch:
 
 permissions:
@@ -14,14 +22,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  version-gate:
-    name: Check version change
+  check:
+    name: Check runtime and version
+    if: github.repository == 'lsby-lab/dafny-wasm'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      should_run: ${{ steps.check.outputs.should_run }}
-      version: ${{ steps.check.outputs.version }}
-      tag: ${{ steps.check.outputs.tag }}
+      runtime_tag: ${{ steps.runtime.outputs.tag }}
+      should_release: ${{ steps.version.outputs.should_release }}
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -31,9 +41,13 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - id: check
-        env:
-          EVENT_NAME: ${{ github.event_name }}
+      - id: runtime
+        run: |
+          set -euo pipefail
+          tag=$(node packages/core/tools/fetch-runtime.mjs --tag)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      # main 上的版本还没有标签时发布。标签指向当前提交说明上次发布没有走完，继续发布。
+      - id: version
         run: |
           node --input-type=module <<'NODE'
           import { appendFileSync, readFileSync } from 'node:fs'
@@ -45,47 +59,82 @@ jobs:
             throw new Error('packages/core/package.json version must be a valid semantic version')
           }
 
-          const git = (...args) =>
-            execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+          const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
+          const tag = `v${version}`
+          const tagged = git('tag', '--list', tag) === '' ? null : git('rev-list', '--max-count=1', `refs/tags/${tag}`)
+          const isMain = process.env.GITHUB_REF === 'refs/heads/main'
+          const shouldRelease = isMain && (tagged === null || tagged === git('rev-parse', 'HEAD'))
 
-          let prevVersion = null
-          if (process.env.EVENT_NAME === 'push') {
-            try {
-              const prevPkg = git('show', 'HEAD~1:packages/core/package.json')
-              prevVersion = JSON.parse(prevPkg).version
-            } catch {}
-            if (prevVersion === version) {
-              console.log(`Version ${version} did not change on this commit; skipping CI and release.`)
-              appendFileSync(process.env.GITHUB_OUTPUT, `should_run=false\nversion=${version}\ntag=v${version}\n`)
-              process.exit(0)
-            }
-          }
-
-          let tagged = null
-          try {
-            tagged = git('rev-list', '--max-count=1', `refs/tags/v${version}`)
-          } catch {}
-          const head = git('rev-parse', 'HEAD')
-          if (tagged !== null && tagged !== head) {
-            throw new Error(`Tag v${version} already points to another commit. Bump packages/core/package.json version.`)
-          }
-
-          console.log(`Version changed (${prevVersion ?? 'manual'} -> ${version}); running verification and release.`)
-          appendFileSync(process.env.GITHUB_OUTPUT, `should_run=true\nversion=${version}\ntag=v${version}\n`)
+          console.log(
+            shouldRelease
+              ? `Releasing ${tag}.`
+              : isMain
+                ? `${tag} is already released from another commit; only preparing the runtime.`
+                : 'Not on main; only preparing the runtime.',
+          )
+          appendFileSync(process.env.GITHUB_OUTPUT, `should_release=${shouldRelease}\nversion=${version}\ntag=${tag}\n`)
           NODE
 
   runtime:
     name: Prepare Dafny runtime
-    needs: version-gate
-    if: needs.version-gate.outputs.should_run == 'true'
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # 不同分支可能同时需要同一份运行时；排队执行，后到的会发现它已经发布。
+    concurrency:
+      group: ${{ needs.check.outputs.runtime_tag }}
+      cancel-in-progress: false
     permissions:
       contents: write
-    uses: ./.github/workflows/runtime.yml
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.check.outputs.runtime_tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - id: lookup
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG is already published."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.lookup.outputs.exists == 'false'
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: packages/core/dotnet/global.json
+      - if: steps.lookup.outputs.exists == 'false'
+        working-directory: packages/core/dotnet
+        run: dotnet workload install wasm-tools --skip-manifest-update
+      - if: steps.lookup.outputs.exists == 'false'
+        run: |
+          npm install --global pnpm@9.5.0
+          pnpm install --frozen-lockfile
+          pnpm runtime:build
+      - name: Test the new runtime
+        if: steps.lookup.outputs.exists == 'false'
+        working-directory: packages/core
+        run: node --test test/node.test.mjs test/symbols.test.mjs test/completions.test.mjs test/z3-eval.test.mjs test/z3-solvers.test.mjs
+      - name: Publish the runtime
+        if: steps.lookup.outputs.exists == 'false'
+        run: |
+          set -euo pipefail
+          tar -czf "$RUNNER_TEMP/dafny-runtime.tar.gz" -C packages/core runtime
+          gh release create "$TAG" "$RUNNER_TEMP/dafny-runtime.tar.gz" \
+            --target "$GITHUB_SHA" --title "$TAG" --latest=false --prerelease \
+            --notes "Dafny WASM runtime used by pnpm runtime:fetch. Not a package release."
 
   verify:
     name: Verify on ${{ matrix.os }} / Node ${{ matrix.node }}
-    needs: [version-gate, runtime]
-    if: needs.version-gate.outputs.should_run == 'true'
+    needs: [check, runtime]
+    if: needs.check.outputs.should_release == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -143,8 +192,8 @@ jobs:
 
   package:
     name: Build release & playground artifacts
-    needs: [version-gate, verify]
-    if: needs.version-gate.outputs.should_run == 'true'
+    needs: [check, verify]
+    if: needs.check.outputs.should_release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -161,7 +210,7 @@ jobs:
       - run: pnpm build:playground
       - name: Pack npm tarball and playground zip
         env:
-          VERSION: ${{ needs.version-gate.outputs.version }}
+          VERSION: ${{ needs.check.outputs.version }}
         run: |
           mkdir -p release
           (cd packages/core && pnpm pack --pack-destination ../../release)
@@ -183,8 +232,8 @@ jobs:
 
   release:
     name: Create GitHub Release
-    needs: [version-gate, verify, package]
-    if: needs.version-gate.outputs.should_run == 'true' && github.repository == 'lsby-lab/dafny-wasm'
+    needs: [check, verify, package]
+    if: needs.check.outputs.should_release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -201,7 +250,7 @@ jobs:
       - name: Verify checksums and create release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.version-gate.outputs.tag }}
+          RELEASE_TAG: ${{ needs.check.outputs.tag }}
           TARGET_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -217,8 +266,8 @@ jobs:
 
   publish-npm:
     name: Publish to npm
-    needs: [version-gate, verify, package, release]
-    if: needs.version-gate.outputs.should_run == 'true' && github.repository == 'lsby-lab/dafny-wasm'
+    needs: [check, verify, package, release]
+    if: needs.check.outputs.should_release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -236,7 +285,7 @@ jobs:
       - run: npm install -g npm@latest
       - name: Publish @lsby/dafny-wasm
         env:
-          VERSION: ${{ needs.version-gate.outputs.version }}
+          VERSION: ${{ needs.check.outputs.version }}
         run: |
           set -euo pipefail
           (cd release && sha256sum --check SHA256SUMS)
@@ -248,8 +297,8 @@ jobs:
 
   deploy-pages:
     name: Deploy playground to GitHub Pages
-    needs: [version-gate, verify, package, release]
-    if: needs.version-gate.outputs.should_run == 'true' && github.repository == 'lsby-lab/dafny-wasm'
+    needs: [check, verify, package, release]
+    if: needs.check.outputs.should_release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -267,5 +316,9 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+          # 重跑失败的任务时，上一次的同名文件还在，名称要区分开。
+          name: github-pages-${{ github.run_attempt }}
       - id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
