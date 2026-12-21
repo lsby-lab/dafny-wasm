@@ -3,8 +3,6 @@
 globalThis.global = globalThis
 importScripts('./z3/z3-built.js')
 
-const contexts = new Map()
-
 // Approximate first-visit download: ~35 MB of .NET runtime + assemblies plus
 // the ~34 MB Z3 WASM. Only used to scale the progress bar; the byte counter
 // shown to the user is exact.
@@ -69,7 +67,7 @@ function loadBootResource(type, name, defaultUri) {
 // The threaded z3-solver build: fastest, but SharedArrayBuffer requires a
 // cross-origin-isolated page (COOP+COEP).
 async function startThreadedSolver() {
-  const { init } = await import('./z3-api.js')
+  const { init, createSolvers } = await import('./z3-api.js')
   // Download the Z3 WASM once with a counted fetch and hand the bytes to
   // Emscripten directly: the z3-solver 4.16 glue's pthread bootstrap resolves
   // the wasm against the page root (ignoring locateFile), so relying on a
@@ -85,26 +83,9 @@ async function startThreadedSolver() {
     locateFile: (file) => new URL(`./z3/${file}`, self.location.href).href,
     mainScriptUrlOrBlob: z3MainScript,
   })
-  return {
-    name: 'z3-threaded',
-    evaluate: async (solverId, smtLib) => {
-      let context = contexts.get(solverId)
-      if (!context) {
-        const config = z3.Z3.mk_config()
-        context = z3.Z3.mk_context_rc(config)
-        z3.Z3.del_config(config)
-        contexts.set(solverId, context)
-      }
-      return z3.Z3.eval_smtlib2_string(context, smtLib)
-    },
-    close: (solverId) => {
-      const context = contexts.get(solverId)
-      if (context) {
-        z3.Z3.del_context(context)
-        contexts.delete(solverId)
-      }
-    },
-  }
+  // createSolvers never frees a context that Z3 is still evaluating on its own thread.
+  const solvers = createSolvers(z3.em, z3.Z3)
+  return { name: 'z3-threaded', evaluate: solvers.evaluate, close: solvers.close }
 }
 
 // The single-threaded z3-st build (from z3-inline releases, staged under

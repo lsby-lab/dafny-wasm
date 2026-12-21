@@ -6,6 +6,7 @@ on:
     paths:
       - 'packages/core/dotnet/**'
       - 'packages/core/src/z3-eval.js'
+      - 'packages/core/src/z3-solvers.js'
       - 'packages/core/tools/build-runtime.mjs'
       - 'packages/core/tools/runtime-files.mjs'
       - 'packages/core/package.json'
@@ -64,7 +65,7 @@ jobs:
       - name: Test the new runtime
         if: steps.lookup.outputs.exists == 'false'
         working-directory: packages/core
-        run: node --test test/node.test.mjs test/symbols.test.mjs test/z3-eval.test.mjs
+        run: node --test test/node.test.mjs test/symbols.test.mjs test/z3-eval.test.mjs test/z3-solvers.test.mjs
       - name: Publish the runtime
         if: steps.lookup.outputs.exists == 'false'
         env:

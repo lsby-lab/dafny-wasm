@@ -25,7 +25,12 @@ export async function 列出文件(目录) {
 export async function 计算输入摘要() {
   let 忽略 = /^(bin|obj)\//
   let 源码 = (await 列出文件(new URL('dotnet/', 包目录))).filter((文件) => 忽略.test(文件) === false)
-  let 文件列表 = [...源码.map((文件) => 'dotnet/' + 文件), 'src/z3-eval.js', 'tools/build-runtime.mjs']
+  let 文件列表 = [
+    ...源码.map((文件) => 'dotnet/' + 文件),
+    'src/z3-eval.js',
+    'src/z3-solvers.js',
+    'tools/build-runtime.mjs',
+  ]
   let 内容 = await Promise.all(
     文件列表.map(async (文件) => {
       let 文本 = await readFile(new URL(文件, 包目录), 'utf8')

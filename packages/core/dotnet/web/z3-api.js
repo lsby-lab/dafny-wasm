@@ -4,6 +4,8 @@
 import { init as lowLevelInit } from 'z3-solver/build/low-level/index.js'
 import { 执行SMT } from '../../src/z3-eval.js'
 
+export { 创建求解器表 as createSolvers } from '../../src/z3-solvers.js'
+
 export async function init(moduleConfig = {}) {
   let initZ3 = globalThis.initZ3
   if (typeof initZ3 !== 'function') {
