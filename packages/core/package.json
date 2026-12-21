@@ -1,6 +1,6 @@
 {
   "name": "@lsby/dafny-wasm",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Dafny verification on WebAssembly for Node.js and browsers",
   "type": "module",
   "license": "MIT",
