@@ -20,9 +20,17 @@
       "types": "./src/index.d.ts",
       "default": "./src/browser.js"
     },
+    "./lsp/browser": {
+      "types": "./src/lsp/browser.d.ts",
+      "default": "./src/lsp/browser.js"
+    },
     "./runtime/*": "./runtime/*"
   },
+  "bin": {
+    "dafny-wasm-lsp": "bin/dafny-wasm-lsp.js"
+  },
   "files": [
+    "bin",
     "src",
     "runtime",
     "THIRD-PARTY-NOTICES.md",
@@ -35,6 +43,8 @@
     "prepack": "node tools/fetch-runtime.mjs --check"
   },
   "dependencies": {
+    "vscode-languageserver": "11.0.2",
+    "vscode-languageserver-textdocument": "1.0.16",
     "z3-solver": "4.16.0"
   },
   "devDependencies": {

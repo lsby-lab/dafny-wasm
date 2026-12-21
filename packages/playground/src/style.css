@@ -365,3 +365,40 @@ button.danger {
     border-bottom: 1px solid var(--border);
   }
 }
+
+.file-tabs {
+  display: flex;
+  overflow-x: auto;
+  background: #12151e;
+  border-bottom: 1px solid var(--border);
+}
+
+.file-tabs button {
+  background: none;
+  border: none;
+  border-radius: 0;
+  color: inherit;
+  white-space: nowrap;
+}
+
+.file-tab {
+  display: flex;
+  border-right: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.file-tab.active {
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.file-tabs .new-file {
+  color: var(--text-muted);
+}
+
+.diag-related {
+  margin-top: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+}

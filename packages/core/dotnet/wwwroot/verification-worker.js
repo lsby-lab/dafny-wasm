@@ -184,6 +184,7 @@ async function start() {
       id,
       operation,
       source,
+      project = null,
       timeLimitSeconds,
       counterexamples,
       readableNames,
@@ -196,33 +197,26 @@ async function start() {
       let json
       switch (operation) {
         case 'parse':
-          json = await exports.DafnyBrowser.BrowserApi.Parse(source)
+          json = await exports.DafnyBrowser.BrowserApi.Parse(source, project)
           break
         case 'verify':
-          json =
-            counterexamples || readableNames || isolateAssertions
-              ? await exports.DafnyBrowser.BrowserApi.VerifyFull(
-                  source,
-                  timeLimitSeconds || 0,
-                  !!counterexamples,
-                  !!readableNames,
-                  !!isolateAssertions,
-                )
-              : timeLimitSeconds
-                ? await exports.DafnyBrowser.BrowserApi.VerifyWithLimit(source, timeLimitSeconds)
-                : await exports.DafnyBrowser.BrowserApi.Verify(source)
+          json = await exports.DafnyBrowser.BrowserApi.Verify(
+            source,
+            project,
+            timeLimitSeconds || 0,
+            !!counterexamples,
+            !!readableNames,
+            !!isolateAssertions,
+          )
           break
         case 'compile':
-          json = await exports.DafnyBrowser.BrowserApi.CompileToJs(source)
+          json = await exports.DafnyBrowser.BrowserApi.CompileToJs(source, project)
           break
         case 'symbols':
-          json =
-            sections === null
-              ? await exports.DafnyBrowser.BrowserApi.Symbols(source)
-              : await exports.DafnyBrowser.BrowserApi.SymbolsWithRecovery(source, sections)
+          json = await exports.DafnyBrowser.BrowserApi.Symbols(source, project, sections)
           break
         case 'completions':
-          json = await exports.DafnyBrowser.BrowserApi.Completions(source, line, column, sections)
+          json = await exports.DafnyBrowser.BrowserApi.Completions(source, project, line, column, sections)
           break
         case 'transcript':
           json = exports.DafnyBrowser.BrowserApi.GetLastSmtTranscript()

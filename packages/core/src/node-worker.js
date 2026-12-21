@@ -15,16 +15,15 @@ let { DafnyBrowser } = await 运行时.getAssemblyExports(mainAssemblyName)
 
 parentPort.on('message', async ({ id, operation, source, ...参数 }) => {
   try {
+    let 接口 = DafnyBrowser.BrowserApi
+    let { project = null, sections } = 参数
     let 结果
-    if (operation === 'compile') 结果 = await DafnyBrowser.BrowserApi.CompileToJs(source)
-    else if (operation === 'symbols') {
-      结果 = await (参数.sections === null
-        ? DafnyBrowser.BrowserApi.Symbols(source)
-        : DafnyBrowser.BrowserApi.SymbolsWithRecovery(source, 参数.sections))
-    } else if (operation === 'completions') {
-      结果 = await DafnyBrowser.BrowserApi.Completions(source, 参数.line, 参数.column, 参数.sections)
+    if (operation === 'compile') 结果 = await 接口.CompileToJs(source, project)
+    else if (operation === 'symbols') 结果 = await 接口.Symbols(source, project, sections)
+    else if (operation === 'completions') {
+      结果 = await 接口.Completions(source, project, 参数.line, 参数.column, sections)
     } else {
-      结果 = await DafnyBrowser.BrowserApi.VerifyFull(source, 参数.timeLimitSeconds, 参数.counterexamples, false, false)
+      结果 = await 接口.Verify(source, project, 参数.timeLimitSeconds, 参数.counterexamples, false, false)
     }
     parentPort.postMessage({ id, ok: true, result: JSON.parse(结果) })
   } catch (错误) {

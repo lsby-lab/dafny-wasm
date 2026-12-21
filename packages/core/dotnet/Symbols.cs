@@ -7,32 +7,25 @@ namespace DafnyBrowser;
 public static partial class BrowserApi {
   // Parses and resolves without verifying, and returns every symbol occurrence
   // of the source at once. Mirrors SymbolTable.cs of the Dafny language server.
-  [JSExport]
-  public static Task<string> Symbols(string source) {
-    return SymbolsCore(source, null);
-  }
-
-  // Like Symbols, but keeps going after syntax errors: the broken places are
+  //
+  // With sections, syntax errors do not end the query: the broken places are
   // completed or left out. The diagnostics still describe the original source.
   // sections is a JSON array of [firstLine, lineCount] for parts that are
   // complete on their own, so an error in one cannot affect another.
   [JSExport]
-  public static Task<string> SymbolsWithRecovery(string source, string sections) {
-    return SymbolsCore(source, sections);
-  }
-
-  private static async Task<string> SymbolsCore(string source, string? sections) {
+  public static async Task<string> Symbols(string source, string? project, string? sections) {
     await PipelineLock.WaitAsync();
     try {
+      var files = new SourceFiles(source, project);
       var (options, reporter, _) = CreatePipeline();
-      var (program, stage) = await ParseAndResolve(source, options, reporter);
-      var diagnostics = ReporterDiagnostics(reporter).ToArray();
+      var (program, stage) = await ParseAndResolve(files, options, reporter);
+      var diagnostics = ReporterDiagnostics(reporter, files).ToArray();
       var recovered = stage == "parse" && sections != null ? Recover(source, sections) : null;
       if (recovered != null) {
         (options, reporter, _) = CreatePipeline();
-        (program, stage) = await ParseAndResolve(recovered, options, reporter);
+        (program, stage) = await ParseAndResolve(files.Repaired(recovered, RepairIncluded), options, reporter);
       }
-      var symbols = program == null || stage == "parse" ? [] : CollectSymbols(program, options, reporter.HasErrors);
+      var symbols = program == null || stage == "parse" ? [] : CollectSymbols(program, options, files, reporter.HasErrors);
       if (recovered != null) {
         symbols = OnlyOriginal(symbols, source, recovered);
       }
@@ -52,8 +45,7 @@ public static partial class BrowserApi {
   /// <summary>Repairs each section on its own and returns the whole source, or null when nothing is left.</summary>
   private static string? Recover(string source, string sections) {
     var lines = source.Split('\n');
-    var options = CreatePipeline().Options;
-    var recovery = new SourceRecovery(text => FirstSyntaxError(text, options));
+    var recovery = CreateRecovery();
     var ranges = JsonSerializer.Deserialize<int[][]>(sections)!;
     if (ranges.Length == 0) {
       ranges = [[1, lines.Length]];
@@ -75,10 +67,30 @@ public static partial class BrowserApi {
     return lines.All(string.IsNullOrWhiteSpace) ? null : string.Join('\n', lines);
   }
 
+  // Included files that needed a repair. They change less often than the source.
+  private static readonly Dictionary<string, string> RepairedFiles = [];
+
+  private static string RepairIncluded(string text) {
+    if (!RepairedFiles.TryGetValue(text, out var result)) {
+      if (RepairedFiles.Count >= 100) {
+        RepairedFiles.Clear();
+      }
+      RepairedFiles[text] = result = CreateRecovery().Recover(text) ?? "";
+    }
+    return result;
+  }
+
+  private static SourceRecovery CreateRecovery() {
+    var options = CreatePipeline().Options;
+    // Every file is repaired on its own.
+    options.DisallowIncludes = true;
+    return new SourceRecovery(text => FirstSyntaxError(text, options));
+  }
+
   private static SourcePosition? FirstSyntaxError(string source, DafnyOptions options) {
     var reporter = new BatchErrorReporter(options);
     // The parser works on text in memory, so this completes synchronously.
-    ProgramParser.Parse(source, SourceUri, reporter).GetAwaiter().GetResult();
+    new SourceFiles(source, null).Parse(reporter).GetAwaiter().GetResult();
     return reporter.AllMessages.Where(message => message.Level == ErrorLevel.Error)
       .Select(message => new SourcePosition(Math.Max(1, message.Range.StartToken.line),
         Math.Max(1, message.Range.StartToken.col)))
@@ -104,12 +116,14 @@ public static partial class BrowserApi {
 
     return symbols.Where(symbol => IsOriginal(symbol.Range)).Select(symbol => symbol with {
       Description = symbol.Description?.Replace(SourceRecovery.Hole, "_"),
-      Definition = symbol.Definition is { } definition && IsOriginal(definition) ? definition : null
+      Definition = symbol.Definition is { } definition && (definition.File != null || IsOriginal(definition))
+        ? definition
+        : null
     }).ToArray();
   }
 
   private static SymbolOccurrence[] CollectSymbols(Microsoft.Dafny.Program program, DafnyOptions options,
-    bool hasErrors) {
+    SourceFiles files, bool hasErrors) {
     var visited = program.Visit(_ => true, _ => { }).ToList();
     if (hasErrors) {
       // A statement with an error loses its resolved form, but the names in it that are fine still have theirs.
@@ -118,12 +132,12 @@ public static partial class BrowserApi {
     var found = new Dictionary<(int, int, int, int), SymbolOccurrence>();
 
     void Add(TokenRange range, IHasNavigationToken target, bool isDefinition) {
-      if (range.Uri == null || range.Uri.Scheme != "memory" || range.StartToken.line <= 0) {
+      if (range.Uri != files.Root || range.StartToken.line <= 0) {
         return;
       }
       var span = Span(range);
       var definition = target.NavigationRange;
-      var own = definition.Uri?.Scheme == "memory" && definition.StartToken.line > 0;
+      var own = files.Contains(definition.Uri) && definition.StartToken.line > 0;
       var symbol = target as ISymbol;
       string? description = null;
       try {
@@ -132,7 +146,8 @@ public static partial class BrowserApi {
         // Partially resolved nodes may not be printable.
       }
       found.TryAdd((span.Line, span.Column, span.EndLine, span.EndColumn), new SymbolOccurrence(
-        span, symbol?.Kind?.ToString(), description, own ? Span(definition) : null, isDefinition));
+        span, symbol?.Kind?.ToString(), description, 
+        own ? Span(definition) with { File = files.OtherName(definition.Uri) } : null, isDefinition));
     }
 
     foreach (var symbol in visited.OfType<ISymbol>()) {
@@ -172,7 +187,11 @@ public static partial class BrowserApi {
 
 public sealed record SourcePosition(int Line, int Column);
 
-public sealed record SourceSpan(int Line, int Column, int EndLine, int EndColumn);
+public sealed record SourceSpan(int Line, int Column, int EndLine, int EndColumn) {
+  /// <summary>The file, when it is not the source of the request.</summary>
+  [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+  public string? File { get; init; }
+}
 
 public sealed record SymbolOccurrence(SourceSpan Range, string? Kind, string? Description,
   SourceSpan? Definition, bool IsDefinition);

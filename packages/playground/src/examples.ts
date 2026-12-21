@@ -3,6 +3,8 @@ export type DafnyExample = {
   title: string
   description: string
   code: string
+  /** 主文件以外的文件，按路径。 */
+  files?: Record<string, string>
 }
 
 export const DAFNY_EXAMPLES: DafnyExample[] = [
@@ -167,5 +169,37 @@ method Main() {
   print "Eval(e) = ", Eval(e), ", Eval(Simplify(e)) = ", Eval(s), "\\n";
 }
 `,
+  },
+  {
+    id: 'multi-file',
+    title: '多文件与 include',
+    description: '主文件引入 Lib/Tree.dfy；按住 Ctrl 点击名称可以跳转到另一个文件。',
+    code: `include "Lib/Tree.dfy"
+
+method Main() {
+  var t := Insert(Insert(Leaf, 2), 1);
+  assert Size(t) == 2;
+  print "Size = ", Size(t), "\\n";
+}
+`,
+    files: {
+      'Lib/Tree.dfy': `datatype Tree = Leaf | Node(left: Tree, value: int, right: Tree)
+
+function Size(t: Tree): nat {
+  match t
+  case Leaf => 0
+  case Node(left, _, right) => Size(left) + 1 + Size(right)
+}
+
+function Insert(t: Tree, x: int): (r: Tree)
+  ensures Size(r) == Size(t) + 1
+{
+  match t
+  case Leaf => Node(Leaf, x, Leaf)
+  case Node(left, value, right) =>
+    if x < value then Node(Insert(left, x), value, right) else Node(left, value, Insert(right, x))
+}
+`,
+    },
   },
 ]

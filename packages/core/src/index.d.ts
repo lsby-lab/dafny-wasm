@@ -11,7 +11,15 @@ export type CreateVerifierOptions = {
   onProgress?: (detail: ProgressDetail) => void
 }
 
-export type VerifyOptions = {
+/** The files of a program. Without them the source stands alone and cannot use `include`. */
+export type ProjectOptions = {
+  /** Path of the source inside the project, such as "src/Main.dfy". Includes are relative to it. */
+  file?: string
+  /** Text of the files that can be included, by path. Entries that are not needed are ignored. */
+  files?: Readonly<Record<string, string>>
+}
+
+export type VerifyOptions = ProjectOptions & {
   /** Time limit per verification obligation in seconds. Zero uses the Dafny default. */
   timeLimitSeconds?: number
   counterexamples?: boolean
@@ -34,6 +42,29 @@ export type Diagnostic = {
   counterexample?: CounterexampleState[]
   /** Exclusive end of the reported range. Only the WASM backend provides it. */
   end?: SourcePosition
+  /** The file the location is in, when that is not the source itself. */
+  file?: string
+  /** Places that explain the diagnostic, such as the contract that could not be proved. WASM only. */
+  related?: RelatedLocation[]
+  /** The condition that could not be proved, when it can be written at this place. WASM only. */
+  condition?: string
+  /** Insertions that state the condition elsewhere. They help to find the cause; neither has to be right. WASM only. */
+  fixes?: SuggestedFix[]
+}
+
+export type RelatedLocation = {
+  message: string
+  range: SourceSpan
+  /** The file the range is in, when that is not the source itself. */
+  file?: string
+}
+
+export type SuggestedFix = {
+  title: string
+  line: number
+  column: number
+  /** The text to insert at the position. */
+  text: string
 }
 
 /** One-based line and column, in UTF-16 units. */
@@ -50,6 +81,9 @@ export type SourceSpan = {
   endColumn: number
 }
 
+/** A range together with its file, which is absent for the source itself. */
+export type DefinitionSpan = SourceSpan & { file?: string }
+
 export type SymbolOccurrence = {
   range: SourceSpan
   /** Dafny symbol kind such as Function, Method, Variable or EnumMember. */
@@ -57,7 +91,7 @@ export type SymbolOccurrence = {
   /** The declaration as shown on hover. */
   description: string | null
   /** Where the symbol is declared, or null for built-in symbols. */
-  definition: SourceSpan | null
+  definition: DefinitionSpan | null
   isDefinition: boolean
 }
 
@@ -67,7 +101,7 @@ export type LineRange = {
   lineCount: number
 }
 
-export type SymbolsOptions = {
+export type SymbolsOptions = ProjectOptions & {
   /** Work around syntax errors instead of returning no symbols. */
   recover?: boolean
   /**
@@ -97,7 +131,7 @@ export type CompletionItem = {
   description: string | null
 }
 
-export type CompletionsOptions = Pick<SymbolsOptions, 'sections'>
+export type CompletionsOptions = Omit<SymbolsOptions, 'recover'>
 
 export type CompletionsResult = {
   /** Either "completed" or, when Dafny failed internally, "exception". */
@@ -107,6 +141,18 @@ export type CompletionsResult = {
   diagnostics: Diagnostic[]
 }
 
+export type DeclarationResult = {
+  /** Full name, such as "Stack.Push". */
+  name: string
+  /** The name at its declaration. */
+  range: SourceSpan
+  /** The file the declaration is in, when that is not the source itself. */
+  file?: string
+  outcome: 'verified' | 'failed' | 'timeout' | 'inconclusive'
+  milliseconds: number
+  assertionCount: number
+}
+
 export type VerifyResult = {
   verified: boolean
   verifiedCount: number
@@ -114,6 +160,11 @@ export type VerifyResult = {
   diagnostics: Diagnostic[]
   stage: string
   smtExchangeCount: number
+  /**
+   * One entry for each declaration that was checked, in source order. Declarations with nothing to
+   * prove are left out, and included files are not checked.
+   */
+  declarations: DeclarationResult[]
 }
 
 export type CompileToJsResult = {
@@ -128,7 +179,7 @@ export type CompileToJsResult = {
 
 export type Verifier = {
   verify(source: string, options?: VerifyOptions): Promise<VerifyResult>
-  compileToJs(source: string): Promise<CompileToJsResult>
+  compileToJs(source: string, options?: ProjectOptions): Promise<CompileToJsResult>
   /** Parses and resolves without verifying. Only the WASM backend supports it. */
   symbols(source: string, options?: SymbolsOptions): Promise<SymbolsResult>
   /**

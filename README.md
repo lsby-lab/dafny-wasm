@@ -1,6 +1,8 @@
 # dafny-wasm
 
-在 Node.js 和浏览器中运行 Dafny 验证器。输入普通 Dafny 源码，返回验证结论及带行列号的诊断。Node 可调用本机 Dafny，WASM 验证在 Worker 中执行。
+在 Node.js 和浏览器中运行 Dafny，不需要安装 .NET、Dafny 或 Z3。包里有验证器、编辑器查询接口和标准的 LSP 语言服务器。Node 也可以调用本机 Dafny，WASM 版本在 Worker 中执行。
+
+在线试用：[lsby-lab.github.io/dafny-wasm](https://lsby-lab.github.io/dafny-wasm/)，一个完全在浏览器中运行的 Dafny 编辑器。
 
 ## Node.js
 
@@ -32,6 +34,21 @@ try {
 
 验证器可复用。同一会话中的请求依次执行。可用 `timeLimitSeconds` 设置每条验证义务的时限，或用 `counterexamples: true` 请求反例。用完调用 `dispose()` 释放会话。原生 Dafny 的反例附在诊断文本里，WASM 将反例作为结构化数据返回。
 
+WASM 后端的失败诊断还说明原因：`related` 指向没有证明的契约，`condition` 是没有证明的条件，`fixes` 是可以尝试的插入。`declarations` 列出每个声明的结论和耗时。
+
+### 多文件
+
+程序使用 `include` 时，用 `files` 传入可以引入的文件，用 `file` 说明源码自己的路径。验证、编译、符号查询和补全都接受这两个选项。文件只从 `files` 读取，不访问磁盘。
+
+```js
+let result = await verifier.verify('include "Lib/Tree.dfy"\nmethod Main() {}', {
+  file: 'Main.dfy',
+  files: { 'Lib/Tree.dfy': 'datatype Tree = Leaf | Node(left: Tree, right: Tree)' },
+})
+```
+
+位置在其他文件里时，诊断和定义带有 `file`。被引入的文件参与类型检查，但不在这次请求中验证，与官方命令行一致。
+
 ### 符号查询
 
 `symbols(source)` 只解析和检查类型，不验证。它一次返回源码中的全部符号，适合编辑器的悬停和跳转。每个符号带有精确范围、声明文本和定义位置，行列号从 1 开始，结束位置不含在内。有类型错误时仍会返回符号，有语法错误时列表为空。传入 `recover: true` 后，有语法错误的地方会被补全或略去，其余代码照常返回符号，`recovered` 为 `true`。该接口只在 WASM 后端可用。
@@ -50,6 +67,41 @@ for (let { range, description, definition } of symbols) console.log(range, descr
 ```js
 let { items } = await verifier.completions(source, { line: 10, column: 14 })
 for (let { name, kind, description } of items) console.log(name, kind, description)
+```
+
+## 语言服务器
+
+`dafny-wasm-lsp` 是标准的 LSP 语言服务器，支持 LSP 的编辑器可以直接接入。例如 Neovim：
+
+```lua
+vim.lsp.start({ name = 'dafny-wasm', cmd = { 'npx', '-p', '@lsby/dafny-wasm', 'dafny-wasm-lsp', '--stdio' } })
+```
+
+- 修改后自动检查语法和类型，然后验证。诊断附带没有证明的条件，并指向相关契约。
+- 悬停、跳转到定义（包括 `include` 的文件）、查找引用、高亮同一符号、补全和语义着色。代码没写完时仍然可用。
+- 每个声明上方显示验证结论和耗时（CodeLens），失败处提供插入 `requires` 或 `assert` 的快速修复。
+- 引入的文件以编辑器中的内容为准，没有打开的从磁盘读取。被引入的文件变化后，会重新检查引入它的文档。
+
+设置通过 `initializationOptions` 传入，也可以之后用 `workspace/didChangeConfiguration` 的 `settings.dafny` 修改：
+
+| 设置               | 含义                                                                        |
+| ------------------ | --------------------------------------------------------------------------- |
+| `verification`     | `change`（默认）在修改后验证，`save` 在保存后验证，`off` 只在收到请求时验证 |
+| `timeLimitSeconds` | 每条验证义务的时限，0 使用 Dafny 的默认值                                   |
+| `counterexamples`  | 为 `true` 时，在失败诊断里附上反例                                          |
+
+另有几个自定义消息：请求 `dafny/verify` 立即验证并返回完整结果，通知 `dafny/cancelVerification` 取消验证，请求 `dafny/compile` 编译成 JavaScript，服务器用通知 `dafny/verificationStatus` 报告进度和每个声明的结论。类型见 `@lsby/dafny-wasm/lsp/browser`。
+
+语言服务器使用两个 WASM 实例，验证进行中仍能响应其他查询。
+
+在浏览器中，服务器运行在当前页面，通过 `MessagePort` 与任意 LSP 客户端通信。运行条件和 `runtimeUrl` 与下一节相同。
+
+```js
+import { startBrowserLanguageServer } from '@lsby/dafny-wasm/lsp/browser'
+
+let channel = new MessageChannel()
+startBrowserLanguageServer(channel.port1, { runtimeUrl: '/dafny-runtime/', rootUri: 'file:///project/' })
+// 把 channel.port2 交给 LSP 客户端
 ```
 
 ## 浏览器

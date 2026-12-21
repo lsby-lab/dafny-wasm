@@ -18,6 +18,7 @@ export type {
 
 import type {
   CreateVerifierOptions as WasmOptions,
+  DeclarationResult,
   Verifier as WasmVerifier,
   VerifyOptions,
   VerifyResult as WasmResult,
@@ -30,9 +31,11 @@ export type CreateVerifierOptions = WasmOptions & {
   dafnyPath?: string
 }
 
-export type VerifyResult = Omit<WasmResult, 'smtExchangeCount'> & {
+export type VerifyResult = Omit<WasmResult, 'smtExchangeCount' | 'declarations'> & {
   /** Native Dafny does not report this counter. */
   smtExchangeCount: number | null
+  /** Only the WASM backend reports the declarations; empty otherwise. */
+  declarations: DeclarationResult[]
 }
 
 export type Verifier = Omit<WasmVerifier, 'verify'> & {

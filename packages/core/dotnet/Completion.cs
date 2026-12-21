@@ -9,13 +9,14 @@ public static partial class BrowserApi {
   // Lists the names that can be written at a position: the members after a dot,
   // otherwise everything in scope. The source is usually incomplete there, so a
   // placeholder takes the place of the name before the source is repaired.
-  // sections has the same meaning as for SymbolsWithRecovery.
+  // sections has the same meaning as for Symbols.
   [JSExport]
-  public static async Task<string> Completions(string source, int line, int column, string sections) {
+  public static async Task<string> Completions(string source, string? project, int line, int column,
+    string sections) {
     await PipelineLock.WaitAsync();
     try {
       return JsonSerializer.Serialize(new CompletionResult("completed",
-        await CollectCompletions(source, line, column, sections), []), JsonOptions);
+        await CollectCompletions(new SourceFiles(source, project), line, column, sections), []), JsonOptions);
     } catch (Exception exception) {
       return JsonSerializer.Serialize(new CompletionResult("exception", [],
         [new BrowserDiagnostic("error", "runtime", exception.ToString(), null, null)]), JsonOptions);
@@ -24,8 +25,9 @@ public static partial class BrowserApi {
     }
   }
 
-  private static async Task<IReadOnlyList<CompletionItem>> CollectCompletions(string source, int line, int column,
+  private static async Task<IReadOnlyList<CompletionItem>> CollectCompletions(SourceFiles files, int line, int column,
     string sections) {
+    var source = files.Source;
     var lines = source.Split('\n');
     if (line < 1 || line > lines.Length || column < 1 || column > lines[line - 1].Length + 1) {
       throw new ArgumentOutOfRangeException(nameof(column), "The position is outside the source.");
@@ -59,16 +61,13 @@ public static partial class BrowserApi {
     }
 
     lines[line - 1] = text[..start] + SourceRecovery.Hole + text[end..];
-    var completed = string.Join('\n', lines);
-    var (options, reporter, _) = CreatePipeline();
-    if (FirstSyntaxError(completed, options) != null) {
-      completed = Recover(completed, sections);
-    }
+    var completed = Recover(string.Join('\n', lines), sections);
     if (completed == null) {
       return [];
     }
+    var (options, reporter, _) = CreatePipeline();
     Type.ResetScopes();
-    var program = (await ProgramParser.Parse(completed, SourceUri, reporter)).Program;
+    var program = await files.Repaired(completed, RepairIncluded).Parse(reporter);
     if (reporter.HasErrors) {
       return [];
     }
@@ -76,7 +75,7 @@ public static partial class BrowserApi {
     await resolver.Resolve(CancellationToken.None);
     // Members are filtered by hand below. The scopes of the last module would hide others.
     Type.ResetScopes();
-    var finder = new CompletionFinder(program, resolver, options, new SourcePosition(line, start + 1));
+    var finder = new CompletionFinder(program, resolver, options, files.Root, new SourcePosition(line, start + 1));
     return afterDot ? finder.Members() : finder.Names();
   }
 
@@ -85,7 +84,7 @@ public static partial class BrowserApi {
 
 /// <summary>Reads the names available at one position from a program that may only be partly resolved.</summary>
 internal sealed class CompletionFinder(Microsoft.Dafny.Program program, ProgramResolver resolver,
-  DafnyOptions options, SourcePosition position) {
+  DafnyOptions options, Uri file, SourcePosition position) {
   private static readonly string[] BuiltInTypes = [
     "int", "nat", "real", "bool", "char", "string", "ORDINAL", "object", "array", "seq", "set", "iset", "multiset",
     "map", "imap"
@@ -360,7 +359,7 @@ internal sealed class CompletionFinder(Microsoft.Dafny.Program program, ProgramR
 
   private bool Contains(INode node) {
     var start = StartOf(node);
-    return start.Line > 0 && IsBefore(start, true) && !IsBefore(EndOf(node));
+    return node.StartToken.Uri == file && start.Line > 0 && IsBefore(start, true) && !IsBefore(EndOf(node));
   }
 
   private bool IsBefore(SourcePosition other, bool orEqual = false) {

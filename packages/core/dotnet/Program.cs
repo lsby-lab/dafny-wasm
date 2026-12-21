@@ -13,142 +13,20 @@ public static partial class BrowserApi {
   private static IReadOnlyList<SmtTranscriptEntry> lastSmtTranscript = [];
 
   [JSExport]
-  public static async Task<string> Parse(string source) {
+  public static async Task<string> Parse(string source, string? project) {
     await PipelineLock.WaitAsync();
     try {
+      var files = new SourceFiles(source, project);
       var (options, reporter, _) = CreatePipeline();
-      var (_, stage) = await ParseAndResolve(source, options, reporter);
+      var (_, stage) = await ParseAndResolve(files, options, reporter);
       return JsonSerializer.Serialize(new ParseResult(
         !reporter.HasErrors,
         stage,
         reporter.ErrorCount,
-        ReporterDiagnostics(reporter).ToArray()
+        ReporterDiagnostics(reporter, files).ToArray()
       ), JsonOptions);
     } catch (Exception exception) {
       return JsonSerializer.Serialize(ParseException(exception), JsonOptions);
-    } finally {
-      PipelineLock.Release();
-    }
-  }
-
-  [JSExport]
-  public static Task<string> Verify(string source) {
-    return VerifyCore(source, 0);
-  }
-
-  // timeLimitSeconds > 0 overrides `--verification-time-limit`; 0 keeps the
-  // CLI default (30 s per obligation at v4.11.0, set in CreatePipeline);
-  // -1 removes the limit entirely.
-  [JSExport]
-  public static Task<string> VerifyWithLimit(string source, int timeLimitSeconds) {
-    return VerifyCore(source, timeLimitSeconds);
-  }
-
-  // extractCounterexamples asks Z3 for a model on each failed assertion and
-  // renders it through Dafny's own counterexample machinery (DafnyModel).
-  // Opt-in because it changes the SMT exchange (get-model requests), which
-  // the fidelity suite deliberately runs without.
-  // readableNames turns off Boogie's identifier normalization so the SMT
-  // transcript and Boogie program show real names (y#0,
-  // _module.__default.Abs) instead of $generated@@N. Exploration-only: it
-  // changes the SMT bytes, so the fidelity-guarded default keeps
-  // normalization on, exactly like the native CLI.
-  // isolateAssertions maps to `dafny verify --isolate-assertions`
-  // (VcsSplitOnEveryAssert): one proof obligation per assertion instead of
-  // one per method — exploration mode, like readableNames.
-  [JSExport]
-  public static Task<string> VerifyFull(string source, int timeLimitSeconds, bool extractCounterexamples,
-    bool readableNames, bool isolateAssertions) {
-    return VerifyCore(source, timeLimitSeconds, extractCounterexamples, readableNames, isolateAssertions);
-  }
-
-  private static async Task<string> VerifyCore(string source, int timeLimitSeconds,
-    bool extractCounterexamples = false, bool readableNames = false, bool isolateAssertions = false) {
-    await PipelineLock.WaitAsync();
-    lastBoogieText = "";
-    var transcript = new SmtTranscriptRecorder();
-    try {
-      var (options, reporter, printer) = CreatePipeline();
-      options.CreateSolver = (_, _) => new BrowserSmtSolver(transcript);
-      if (extractCounterexamples) {
-        // What `dafny verify --extract-counterexample` sets: EnhancedErrorMessages
-        // makes Boogie request models (ExpectingModel) for failing assertions.
-        options.ExtractCounterexample = true;
-        options.EnhancedErrorMessages = 1;
-      }
-      if (readableNames) {
-        options.NormalizeNames = false;
-      }
-      if (isolateAssertions) {
-        options.VcsSplitOnEveryAssert = true;
-      }
-      if (timeLimitSeconds > 0) {
-        options.TimeLimit = (uint)timeLimitSeconds;
-      } else if (timeLimitSeconds < 0) {
-        options.TimeLimit = 0;
-      }
-
-      var (dafnyProgram, stage) = await ParseAndResolve(source, options, reporter);
-      if (dafnyProgram == null || reporter.HasErrors) {
-        return VerificationJson(false, 0, reporter.ErrorCount,
-          ReporterDiagnostics(reporter), stage, transcript);
-      }
-
-      var translatedPrograms = BoogieGenerator.Translate(dafnyProgram, reporter).ToList();
-      lastBoogieText = RenderBoogie(translatedPrograms, options);
-      if (reporter.HasErrors) {
-        return VerificationJson(false, 0, reporter.ErrorCount,
-          ReporterDiagnostics(reporter), "translation", transcript);
-      }
-
-      var diagnostics = ReporterDiagnostics(reporter).ToList();
-      var verifiedCount = 0;
-      var verificationErrorCount = 0;
-      var allVerified = true;
-      var timeoutCount = 0;
-      var outOfResourceCount = 0;
-
-      using var engine = new ExecutionEngine(options, new EmptyVerificationResultCache(), TaskScheduler.Default);
-      foreach (var (moduleName, boogieProgram) in translatedPrograms) {
-        var (outcome, statistics) = await DafnyMain.BoogieOnce(
-          reporter, options, TextWriter.Null, engine, "input.dfy", moduleName,
-          boogieProgram, null);
-        verifiedCount += statistics.VerifiedCount;
-        verificationErrorCount += statistics.ErrorCount + statistics.InconclusiveCount +
-                                  statistics.TimeoutCount + statistics.OutOfResourceCount +
-                                  statistics.OutOfMemoryCount + statistics.SolverExceptionCount;
-        timeoutCount += statistics.TimeoutCount;
-        outOfResourceCount += statistics.OutOfResourceCount;
-        allVerified &= DafnyMain.IsBoogieVerified(outcome, statistics);
-      }
-
-      diagnostics.AddRange(VerificationDiagnostics(printer, extractCounterexamples ? options : null));
-      if (timeoutCount > 0) {
-        diagnostics.Add(new BrowserDiagnostic("error", "verifier",
-          $"{timeoutCount} proof obligation(s) timed out" +
-          (timeLimitSeconds > 0 ? $" (limit {timeLimitSeconds}s per obligation)" : ""),
-          null, null));
-      }
-      if (outOfResourceCount > 0) {
-        diagnostics.Add(new BrowserDiagnostic("error", "verifier",
-          $"{outOfResourceCount} proof obligation(s) ran out of solver resources", null, null));
-      }
-      if (!allVerified && diagnostics.All(diagnostic => diagnostic.Severity != "error")) {
-        diagnostics.Add(new BrowserDiagnostic(
-          "error", "verifier", "Verification did not complete successfully.", null, null));
-      }
-
-      return VerificationJson(
-        allVerified && !reporter.HasErrors,
-        verifiedCount,
-        Math.Max(verificationErrorCount, diagnostics.Count(d => d.Severity == "error")),
-        diagnostics,
-        "verification",
-        transcript);
-    } catch (Exception exception) {
-      return VerificationJson(false, 0, 1,
-        [new BrowserDiagnostic("error", "runtime", exception.ToString(), null, null)],
-        "exception", transcript);
     } finally {
       PipelineLock.Release();
     }
@@ -161,9 +39,10 @@ public static partial class BrowserApi {
   // the browser's own JS engine. Verification is the caller's business
   // (`dafny run` verifies first, too).
   [JSExport]
-  public static async Task<string> CompileToJs(string source) {
+  public static async Task<string> CompileToJs(string source, string? project) {
     await PipelineLock.WaitAsync();
     try {
+      var files = new SourceFiles(source, project);
       var (options, reporter, _) = CreatePipeline();
       // IncludeRuntime defaults to TRUE (the internal --include-runtime
       // registered for execution); clear it — the code generator would fetch
@@ -172,9 +51,9 @@ public static partial class BrowserApi {
       options.IncludeRuntime = false;
       options.Backend = new Microsoft.Dafny.Compilers.JavaScriptBackend(options);
 
-      var (dafnyProgram, stage) = await ParseAndResolve(source, options, reporter);
+      var (dafnyProgram, stage) = await ParseAndResolve(files, options, reporter);
       if (dafnyProgram == null || reporter.HasErrors) {
-        return CompileJson(false, stage, false, null, null, reporter);
+        return CompileJson(false, stage, false, null, null, reporter, files);
       }
 
       foreach (var rewriter in RewriterCollection.GetRewriters(reporter, dafnyProgram)) {
@@ -205,14 +84,14 @@ public static partial class BrowserApi {
       }
 
       if (reporter.HasErrors || reporter.FailCompilation) {
-        return CompileJson(false, "compilation", hasMain, null, null, reporter);
+        return CompileJson(false, "compilation", hasMain, null, null, reporter, files);
       }
       using var runtimeStream = Assembly.GetExecutingAssembly()
         .GetManifestResourceStream("DafnyBrowser.DafnyRuntime.js")
         ?? throw new InvalidOperationException("The embedded Dafny JS runtime is missing.");
       var runtimeJs = new StreamReader(runtimeStream).ReadToEnd();
       return CompileJson(true, "compiled", hasMain,
-        runtimeJs + "\n" + textWriter.ToString(), callToMain, reporter);
+        runtimeJs + "\n" + textWriter.ToString(), callToMain, reporter, files);
     } catch (UnsupportedFeatureException unsupported) {
       return JsonSerializer.Serialize(new CompileResult(false, "compilation", false, null, null, 1,
         [new BrowserDiagnostic("error", "compiler", unsupported.Message,
@@ -226,9 +105,9 @@ public static partial class BrowserApi {
   }
 
   private static string CompileJson(bool ok, string stage, bool hasMain, string? js, string? callToMain,
-    BatchErrorReporter reporter) {
+    BatchErrorReporter reporter, SourceFiles files) {
     return JsonSerializer.Serialize(new CompileResult(ok, stage, hasMain, js, callToMain,
-      reporter.ErrorCount, ReporterDiagnostics(reporter).ToArray()), JsonOptions);
+      reporter.ErrorCount, ReporterDiagnostics(reporter, files).ToArray()), JsonOptions);
   }
 
   [JSExport]
@@ -346,78 +225,20 @@ public static partial class BrowserApi {
     return path;
   }
 
-  private static readonly Uri SourceUri = new("memory:///input.dfy");
-
   private static async Task<(Microsoft.Dafny.Program? Program, string Stage)> ParseAndResolve(
-    string source, DafnyOptions options, BatchErrorReporter reporter) {
+    SourceFiles files, DafnyOptions options, BatchErrorReporter reporter) {
     Microsoft.Dafny.Type.ResetScopes();
-    var parseResult = await ProgramParser.Parse(source, SourceUri, reporter);
+    var program = await files.Parse(reporter);
     if (reporter.HasErrors) {
-      return (parseResult.Program, "parse");
+      return (program, "parse");
     }
 
-    await new ProgramResolver(parseResult.Program).Resolve(CancellationToken.None);
-    return (parseResult.Program, reporter.HasErrors ? "resolution" : "resolved");
+    await new ProgramResolver(program).Resolve(CancellationToken.None);
+    return (program, reporter.HasErrors ? "resolution" : "resolved");
   }
 
-  private static IEnumerable<BrowserDiagnostic> VerificationDiagnostics(
-    DafnyConsolePrinter printer, DafnyOptions? counterexampleOptions) {
-    foreach (var logEntry in printer.VerificationResults) {
-      foreach (var counterexample in logEntry.Result.Counterexamples) {
-        var information = counterexample.CreateErrorInformation(logEntry.Result.Outcome, false);
-        var token = information.Tok ?? counterexample.FailingAssert.tok;
-        var dafnyToken = BoogieGenerator.ToDafnyToken(token);
-        yield return new BrowserDiagnostic(
-          "error",
-          "verifier",
-          information.FullMsg,
-          dafnyToken.line,
-          dafnyToken.col,
-          counterexampleOptions == null ? null : ExtractCounterexample(counterexample, counterexampleOptions),
-          EndOf(dafnyToken.ReportingRange));
-      }
-    }
-  }
-
-  /// <summary>
-  /// Render a Boogie counterexample through Dafny's model interpretation
-  /// (the same path as `dafny verify --extract-counterexample`): a sequence
-  /// of execution states, each holding a Dafny assumption expression that
-  /// constrains the variables in scope at that point. Model interpretation
-  /// is heuristic and known-fragile upstream, so every step is fault-isolated.
-  /// </summary>
-  private static IReadOnlyList<CounterexampleState>? ExtractCounterexample(
-    Microsoft.Boogie.Counterexample counterexample, DafnyOptions options) {
-    if (counterexample.Model == null) {
-      return null;
-    }
-    try {
-      var model = new DafnyModel(counterexample.Model, options);
-      model.AssignConcretePrimitiveValues();
-      var states = new List<CounterexampleState>();
-      foreach (var state in model.States) {
-        if (!state.StateContainsPosition()) {
-          continue;
-        }
-        try {
-          var assumption = state.AsAssumption().ToString().Trim();
-          states.Add(new CounterexampleState(
-            state.FullStateName,
-            state.GetLineId(),
-            state.GetCharId(),
-            state.IsInitialState,
-            assumption));
-        } catch {
-          // Skip states the model interpreter cannot render.
-        }
-      }
-      return states.Count > 0 ? states : null;
-    } catch {
-      return null;
-    }
-  }
-
-  private static IEnumerable<BrowserDiagnostic> ReporterDiagnostics(BatchErrorReporter reporter) {
+  private static IEnumerable<BrowserDiagnostic> ReporterDiagnostics(BatchErrorReporter reporter,
+    SourceFiles files) {
     return reporter.AllMessages.Select(diagnostic => new BrowserDiagnostic(
       diagnostic.Level.ToString().ToLowerInvariant(),
       diagnostic.Source.ToString().ToLowerInvariant(),
@@ -426,15 +247,13 @@ public static partial class BrowserApi {
       diagnostic.Range.StartToken.col,
       null,
       EndOf(diagnostic.Range)
-    ));
-  }
-
-  private static string VerificationJson(bool verified, int verifiedCount, int errorCount,
-    IEnumerable<BrowserDiagnostic> diagnostics, string stage, SmtTranscriptRecorder transcript) {
-    lastSmtTranscript = transcript.Snapshot();
-    return JsonSerializer.Serialize(new VerificationResult(
-      verified, verifiedCount, errorCount, diagnostics.ToArray(), stage, transcript.ExchangeCount
-    ), JsonOptions);
+    ) {
+      File = files.OtherName(diagnostic.Range.Uri),
+      Related = NullIfEmpty(diagnostic.RelatedInformation
+        .Where(related => files.Contains(related.Range.Uri) && related.Range.StartToken.line > 0)
+        .Select(related => new RelatedLocation(related.Message, Span(related.Range), files.OtherName(related.Range.Uri)))
+        .ToList())
+    });
   }
 
   private static ParseResult ParseException(Exception exception) {
@@ -457,7 +276,23 @@ public sealed record BrowserDiagnostic(
   IReadOnlyList<CounterexampleState>? Counterexample = null,
   [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
   SourcePosition? End = null
-);
+) {
+  // The file the location is in, when it is not the source of the request.
+  [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+  public string? File { get; init; }
+
+  // Other places that explain the diagnostic, such as the contract that could not be proved.
+  [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+  public IReadOnlyList<RelatedLocation>? Related { get; init; }
+
+  // What could not be proved, written for the place of the diagnostic.
+  [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+  public string? Condition { get; init; }
+
+  // Edits that may solve the problem.
+  [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+  public IReadOnlyList<SuggestedFix>? Fixes { get; init; }
+}
 
 public sealed record CounterexampleState(
   string Name,
@@ -490,7 +325,8 @@ public sealed record VerificationResult(
   int ErrorCount,
   IReadOnlyList<BrowserDiagnostic> Diagnostics,
   string Stage,
-  int SmtExchangeCount
+  int SmtExchangeCount,
+  IReadOnlyList<DeclarationResult> Declarations
 );
 
 public static class Program {

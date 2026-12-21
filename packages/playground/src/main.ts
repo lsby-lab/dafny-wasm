@@ -1,10 +1,13 @@
 import './style.css'
 import * as monaco from 'monaco-editor'
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker'
-import { createVerifier, type CompileToJsResult, type Diagnostic, type Verifier, type VerifyResult } from '@lsby/dafny-wasm/browser'
-import { DAFNY_LANGUAGE_ID, registerDafnyLanguage } from './dafny-language'
+import type { ProgressDetail, VerifyResult } from '@lsby/dafny-wasm/browser'
+import type { CompileResult } from '@lsby/dafny-wasm/lsp/browser'
+import { registerDafnyLanguage } from './dafny-language'
 import { runCompiledDafnyJs } from './dafny-runner'
-import { DAFNY_EXAMPLES } from './examples'
+import { DAFNY_EXAMPLES, type DafnyExample } from './examples'
+import { startLanguageClient, type LanguageClient } from './language-client'
+import { MAIN_FILE, Project, ROOT_URI } from './project'
 
 self.MonacoEnvironment = {
   getWorker() {
@@ -14,7 +17,6 @@ self.MonacoEnvironment = {
 
 registerDafnyLanguage()
 
-const STORAGE_CODE_KEY = 'dafny-wasm-playground:code'
 const STORAGE_EXAMPLE_KEY = 'dafny-wasm-playground:example'
 
 type TabId = 'diagnostics' | 'output' | 'js'
@@ -62,6 +64,7 @@ app.innerHTML = `
 
     <main class="main-split">
       <section class="editor-pane">
+        <div id="file-tabs" class="file-tabs"></div>
         <div id="editor"></div>
       </section>
       <section class="side-pane">
@@ -90,6 +93,7 @@ const statusPill = document.querySelector<HTMLSpanElement>('#status-pill')!
 const progressTrack = document.querySelector<HTMLDivElement>('#progress-track')!
 const progressFill = document.querySelector<HTMLDivElement>('#progress-fill')!
 const statusMeta = document.querySelector<HTMLSpanElement>('#status-meta')!
+const fileTabs = document.querySelector<HTMLDivElement>('#file-tabs')!
 const editorContainer = document.querySelector<HTMLDivElement>('#editor')!
 const panelDiagnostics = document.querySelector<HTMLDivElement>('#panel-diagnostics')!
 const panelOutput = document.querySelector<HTMLDivElement>('#panel-output')!
@@ -106,25 +110,50 @@ for (const ex of DAFNY_EXAMPLES) {
 const savedExampleId = localStorage.getItem(STORAGE_EXAMPLE_KEY)
 const initialExample = DAFNY_EXAMPLES.find((e) => e.id === savedExampleId) ?? DAFNY_EXAMPLES[0]
 exampleSelect.value = initialExample.id
-const initialCode = localStorage.getItem(STORAGE_CODE_KEY) ?? initialExample.code
 
-const model = monaco.editor.createModel(initialCode, DAFNY_LANGUAGE_ID)
+let client: LanguageClient | null = null
+let runtimeReady = false
+let busy = false
+let taskSeq = 0
+let autoTimer: number | null = null
+let verifyingModel: monaco.editor.ITextModel | null = null
+
 const editor = monaco.editor.create(editorContainer, {
-  model,
-  theme: 'vs-dark',
+  model: null,
+  theme: 'dafny-dark',
   automaticLayout: true,
   minimap: { enabled: false },
   fontSize: 13.5,
   tabSize: 2,
   scrollBeyondLastLine: false,
   renderValidationDecorations: 'on',
+  'semanticHighlighting.enabled': true,
+  // 悬停与补全的浮层不被编辑器边缘截断。
+  fixedOverflowWidgets: true,
 })
 
-let verifier: Verifier | null = null
-let runtimeReady = false
-let busy = false
-let taskSeq = 0
-let autoTimer: number | null = null
+const project = new Project(fileTabs, {
+  opened: (model) => client?.open(model),
+  closed: (model) => client?.close(model),
+  activated: (model) => editor.setModel(model),
+  changed: scheduleAutoVerify,
+})
+
+// 跳转到其他文件时切换标签页。
+monaco.editor.registerEditorOpener({
+  openCodeEditor(_source, resource, selection) {
+    const name = project.nameOf(resource)
+    if (name === null) return false
+    project.activate(name)
+    if (selection) {
+      const range = 'startLineNumber' in selection ? selection : monaco.Range.fromPositions(selection)
+      editor.setSelection(range)
+      editor.revealRangeInCenter(range)
+    }
+    editor.focus()
+    return true
+  },
+})
 
 function setStatus(kind: 'loading' | 'ok' | 'error' | 'idle', text: string, meta = ''): void {
   statusPill.className = `status-pill ${kind === 'idle' ? '' : kind}`.trim()
@@ -155,109 +184,101 @@ for (const btn of tabButtons) {
   })
 }
 
-function toMonacoSeverity(severity: string): monaco.MarkerSeverity {
-  if (severity === 'error') return monaco.MarkerSeverity.Error
-  if (severity === 'warning') return monaco.MarkerSeverity.Warning
-  return monaco.MarkerSeverity.Info
-}
-
-function syncEditorMarkers(diagnostics: Diagnostic[]): void {
-  const markers: monaco.editor.IMarkerData[] = diagnostics.map((d) => {
-    const line = Math.max(1, d.line ?? 1)
-    const col = Math.max(1, d.column ?? 1)
-    const lineLength = Math.max(col + 1, model.getLineMaxColumn(Math.min(line, model.getLineCount())))
-    return {
-      severity: toMonacoSeverity(d.severity),
-      message: d.message,
-      source: d.source,
-      startLineNumber: line,
-      startColumn: col,
-      endLineNumber: line,
-      endColumn: lineLength,
-    }
-  })
-  monaco.editor.setModelMarkers(model, 'dafny', markers)
-}
-
 function escapeHtml(text: string): string {
-  return text
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
+  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
 
-function renderDiagnostics(result: VerifyResult, durationMs: number): void {
-  syncEditorMarkers(result.diagnostics)
+/** 定位到某个文件中的一处。 */
+function reveal(name: string, line: number | null, column: number | null): void {
+  project.activate(name)
+  const position = { lineNumber: Math.max(1, line ?? 1), column: Math.max(1, column ?? 1) }
+  editor.revealPositionInCenter(position)
+  editor.setPosition(position)
+  editor.focus()
+}
 
+function renderDiagnostics(result: VerifyResult, verifiedFile: string, durationMs: number): void {
   const summaryClass = result.verified ? 'ok' : 'error'
   const summaryTitle = result.verified
     ? `验证通过（${result.verifiedCount} 个验证目标）`
     : `验证未通过（${result.errorCount} 个错误，阶段：${result.stage}）`
 
-  const cardsHtml = result.diagnostics.map((d, index) => {
-    const loc = d.line !== null ? `第 ${d.line} 行${d.column !== null ? ` 第 ${d.column} 列` : ''}` : '全局'
-    const ceHtml = d.counterexample && d.counterexample.length > 0
-      ? `
+  const cardsHtml = result.diagnostics
+    .map((d, index) => {
+      const loc =
+        d.line !== null
+          ? `${d.file ? d.file + ' ' : ''}第 ${d.line} 行${d.column !== null ? ` 第 ${d.column} 列` : ''}`
+          : '全局'
+      const ceHtml =
+        d.counterexample && d.counterexample.length > 0
+          ? `
         <div class="counterexample">
           <div class="counterexample-title">反例状态 (${d.counterexample.length})</div>
-          ${d.counterexample.map((state) => `
+          ${d.counterexample
+            .map(
+              (state) => `
             <div class="ce-state">${escapeHtml(state.name)} @ L${state.line}:${state.column}${state.isInitial ? ' [初始]' : ''}\n${escapeHtml(state.assumption)}</div>
-          `).join('')}
+          `,
+            )
+            .join('')}
         </div>
       `
-      : ''
+          : ''
 
-    return `
+      const conditionHtml = d.condition
+        ? `<div class="diag-related">无法证明：<code>${escapeHtml(d.condition)}</code></div>`
+        : ''
+      const relatedHtml = (d.related ?? [])
+        .map(
+          (item) => `
+      <div class="diag-related">${escapeHtml(item.message)}：${escapeHtml(item.file ?? verifiedFile)} 第 ${item.range.line} 行</div>
+    `,
+        )
+        .join('')
+
+      return `
       <div class="diag-item ${escapeHtml(d.severity)}" data-diag-index="${index}">
         <div class="diag-header">
           <span>${escapeHtml(d.severity.toUpperCase())} · ${escapeHtml(d.source)}</span>
           <span>${escapeHtml(loc)}</span>
         </div>
         <div class="diag-message">${escapeHtml(d.message)}</div>
+        ${conditionHtml}
+        ${relatedHtml}
         ${ceHtml}
       </div>
     `
-  }).join('')
+    })
+    .join('')
 
   panelDiagnostics.innerHTML = `
     <div class="summary-card ${summaryClass}">
       <strong>${escapeHtml(summaryTitle)}</strong>
       <span style="color: var(--text-muted); font-size: 12px;">耗时 ${durationMs} ms · SMT 交互 ${result.smtExchangeCount} 次</span>
     </div>
-    ${result.diagnostics.length > 0
-      ? `<div class="diag-list">${cardsHtml}</div>`
-      : '<div class="empty-state">没有诊断信息，所有验证义务均已满足。</div>'}
+    ${
+      result.diagnostics.length > 0
+        ? `<div class="diag-list">${cardsHtml}</div>`
+        : '<div class="empty-state">没有诊断信息，所有验证义务均已满足。</div>'
+    }
   `
 
   for (const el of panelDiagnostics.querySelectorAll<HTMLElement>('.diag-item')) {
     el.addEventListener('click', () => {
       const idx = Number(el.dataset.diagIndex)
       const diag = result.diagnostics[idx]
-      if (!diag) return
-      const lineNumber = Math.max(1, diag.line ?? 1)
-      const column = Math.max(1, diag.column ?? 1)
-      editor.revealPositionInCenter({ lineNumber, column })
-      editor.setPosition({ lineNumber, column })
-      editor.focus()
+      if (diag) reveal(diag.file === undefined ? verifiedFile : fileName(diag.file), diag.line, diag.column)
     })
   }
 }
 
-function renderRunOutput(compileResult: CompileToJsResult, durationMs: number): boolean {
-  if (!compileResult.ok) {
-    syncEditorMarkers(compileResult.diagnostics)
-    panelOutput.innerHTML = `
-      <div class="summary-card error">
-        <strong>编译失败（阶段：${escapeHtml(compileResult.stage)}）</strong>
-        <span style="color: var(--text-muted); font-size: 12px;">${compileResult.errorCount} 个错误</span>
-      </div>
-      <pre class="code-output">${escapeHtml(compileResult.diagnostics.map((d) => d.message).join('\n\n') || '编译未通过')}</pre>
-    `
-    panelJs.innerHTML = '<div class="empty-state">编译失败，未生成 JavaScript 代码。</div>'
-    return false
-  }
+/** 语言服务器里的文件名带有根目录。 */
+function fileName(path: string): string {
+  return path.slice(new URL(ROOT_URI).pathname.length - 1)
+}
 
-  panelJs.innerHTML = `<pre class="code-output">${escapeHtml(compileResult.js + '\n' + compileResult.callToMain)}</pre>`
+function renderRunOutput(compileResult: CompileResult, durationMs: number): boolean {
+  panelJs.innerHTML = `<pre class="code-output">${escapeHtml(compileResult.javascript + '\n' + compileResult.callToMain)}</pre>`
 
   if (!compileResult.hasMain) {
     panelOutput.innerHTML = `
@@ -270,7 +291,7 @@ function renderRunOutput(compileResult: CompileToJsResult, durationMs: number): 
     return true
   }
 
-  const exec = runCompiledDafnyJs(compileResult.js, compileResult.callToMain)
+  const exec = runCompiledDafnyJs(compileResult.javascript, compileResult.callToMain)
   panelOutput.innerHTML = `
     <div class="summary-card ${exec.ok ? 'ok' : 'error'}">
       <strong>${exec.ok ? '运行完成' : '运行时异常'}</strong>
@@ -282,19 +303,25 @@ function renderRunOutput(compileResult: CompileToJsResult, durationMs: number): 
 }
 
 async function runVerify(): Promise<VerifyResult | null> {
-  if (!verifier || !runtimeReady || busy) return null
+  if (!client || !runtimeReady || busy) return null
   const token = ++taskSeq
   setBusy(true)
   setStatus('loading', '正在验证…', '运行 Dafny + Z3')
   const start = performance.now()
-  const timeLimitSeconds = Math.max(0, Math.min(600, Number(timeLimitInput.value) || 0))
-  const counterexamples = counterexamplesInput.checked
+  const model = project.active
+  const name = project.nameOf(model.uri) ?? MAIN_FILE
+  verifyingModel = model
 
   try {
-    const result = await verifier.verify(model.getValue(), { timeLimitSeconds, counterexamples })
+    const result = await client.verify(model)
     if (token !== taskSeq) return null
+    if (result === null) {
+      setStatus('idle', '已取消', '可以继续编辑或重新验证')
+      return null
+    }
+    progressTrack.hidden = true
     const duration = Math.round(performance.now() - start)
-    renderDiagnostics(result, duration)
+    renderDiagnostics(result, name, duration)
     setStatus(
       result.verified ? 'ok' : 'error',
       result.verified ? '验证通过' : '验证失败',
@@ -304,10 +331,6 @@ async function runVerify(): Promise<VerifyResult | null> {
   } catch (err) {
     if (token !== taskSeq) return null
     const message = err instanceof Error ? err.message : String(err)
-    if (message === 'cancelled') {
-      setStatus('idle', '已取消', 'Worker 正在重置…')
-      return null
-    }
     setStatus('error', '验证出错', message)
     panelDiagnostics.innerHTML = `<pre class="code-output">${escapeHtml(message)}</pre>`
     return null
@@ -317,7 +340,7 @@ async function runVerify(): Promise<VerifyResult | null> {
 }
 
 async function runCompileAndExecute(): Promise<void> {
-  if (!verifier || !runtimeReady || busy) return
+  if (!client || !runtimeReady || busy) return
   const verified = await runVerify()
   if (!verified) return
   if (!verified.verified) {
@@ -330,16 +353,12 @@ async function runCompileAndExecute(): Promise<void> {
   setStatus('loading', '正在编译 JS…', '翻译 Dafny 为 JavaScript')
   const start = performance.now()
   try {
-    const compileResult = await verifier.compileToJs(model.getValue())
+    const compileResult = await client.compile(project.active)
     if (token !== taskSeq) return
     const duration = Math.round(performance.now() - start)
     const runOk = renderRunOutput(compileResult, duration)
     switchTab('output')
-    setStatus(
-      runOk ? 'ok' : 'error',
-      runOk ? '编译运行完成' : (compileResult.ok ? '运行时异常' : '编译失败'),
-      `${duration} ms`,
-    )
+    setStatus(runOk ? 'ok' : 'error', runOk ? '编译运行完成' : '运行时异常', `${duration} ms`)
   } catch (err) {
     if (token !== taskSeq) return
     const message = err instanceof Error ? err.message : String(err)
@@ -361,38 +380,50 @@ runBtn.addEventListener('click', () => {
 })
 
 cancelBtn.addEventListener('click', () => {
-  if (!verifier || !busy) return
-  verifier.cancel()
-  setBusy(false)
-  setStatus('idle', '已取消', '可以继续编辑或重新验证')
+  if (busy && verifyingModel) client?.cancelVerification(verifyingModel)
 })
 
 exampleSelect.addEventListener('change', () => {
   const selected = DAFNY_EXAMPLES.find((e) => e.id === exampleSelect.value)
   if (!selected) return
   localStorage.setItem(STORAGE_EXAMPLE_KEY, selected.id)
-  model.setValue(selected.code)
-  localStorage.setItem(STORAGE_CODE_KEY, selected.code)
-  monaco.editor.setModelMarkers(model, 'dafny', [])
-  if (runtimeReady) void runVerify()
+  loadExample(selected)
 })
 
 resetBtn.addEventListener('click', () => {
   const selected = DAFNY_EXAMPLES.find((e) => e.id === exampleSelect.value) ?? DAFNY_EXAMPLES[0]
-  model.setValue(selected.code)
-  localStorage.setItem(STORAGE_CODE_KEY, selected.code)
-  if (runtimeReady) void runVerify()
+  loadExample(selected)
 })
 
-model.onDidChangeContent(() => {
-  localStorage.setItem(STORAGE_CODE_KEY, model.getValue())
+function loadExample({ code, files }: DafnyExample): void {
+  if (busy && verifyingModel) client?.cancelVerification(verifyingModel)
+  project.replace({ [MAIN_FILE]: code, ...files })
+  if (runtimeReady) void runVerifyWhenIdle()
+}
+
+/** 等被取消的验证结束，再验证新的内容。 */
+async function runVerifyWhenIdle(): Promise<void> {
+  while (busy) await new Promise((resolve) => window.setTimeout(resolve, 20))
+  await runVerify()
+}
+
+function scheduleAutoVerify(): void {
   if (!autoVerifyInput.checked || !runtimeReady) return
   if (autoTimer !== null) window.clearTimeout(autoTimer)
   autoTimer = window.setTimeout(() => {
     autoTimer = null
     if (!busy) void runVerify()
   }, 700)
-})
+}
+
+function applySettings(): void {
+  client?.configure({
+    timeLimitSeconds: Math.max(0, Math.min(600, Math.trunc(Number(timeLimitInput.value)) || 0)),
+    counterexamples: counterexamplesInput.checked,
+  })
+}
+timeLimitInput.addEventListener('change', applySettings)
+counterexamplesInput.addEventListener('change', applySettings)
 
 editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
   switchTab('diagnostics')
@@ -403,29 +434,28 @@ editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.E
   void runCompileAndExecute()
 })
 
+function showProgress(detail: ProgressDetail): void {
+  if (progressTrack.hidden) return
+  const pct = detail.totalBytes > 0 ? Math.min(100, Math.round((detail.loadedBytes / detail.totalBytes) * 100)) : 0
+  const loadedMb = (detail.loadedBytes / (1024 * 1024)).toFixed(1)
+  const totalMb = (detail.totalBytes / (1024 * 1024)).toFixed(1)
+  progressFill.style.width = `${pct}%`
+  setStatus('loading', detail.stage, `${loadedMb} / ${totalMb} MB (${pct}%)`)
+}
+
 async function boot(): Promise<void> {
-  panelDiagnostics.innerHTML = '<div class="empty-state">正在初始化 Dafny .NET WASM 与 Z3 求解器，首次加载约 66 MB，请稍候…</div>'
-  panelOutput.innerHTML = '<div class="empty-state">点击顶部「编译运行」按钮，将验证通过的 Dafny 程序编译为 JavaScript 并执行。</div>'
+  panelDiagnostics.innerHTML =
+    '<div class="empty-state">正在初始化 Dafny .NET WASM 与 Z3 求解器，首次加载约 66 MB，请稍候…</div>'
+  panelOutput.innerHTML =
+    '<div class="empty-state">点击顶部「编译运行」按钮，将验证通过的 Dafny 程序编译为 JavaScript 并执行。</div>'
   panelJs.innerHTML = '<div class="empty-state">运行「编译运行」后，可在此查看 Dafny 翻译出的 JavaScript 源码。</div>'
 
   const runtimeUrl = new URL('./dafny-runtime/', window.location.href).href
   try {
-    verifier = await createVerifier({
-      runtimeUrl,
-      onProgress(detail) {
-        const pct = detail.totalBytes > 0
-          ? Math.min(100, Math.round((detail.loadedBytes / detail.totalBytes) * 100))
-          : 0
-        const loadedMb = (detail.loadedBytes / (1024 * 1024)).toFixed(1)
-        const totalMb = (detail.totalBytes / (1024 * 1024)).toFixed(1)
-        progressFill.style.width = `${pct}%`
-        setStatus('loading', detail.stage, `${loadedMb} / ${totalMb} MB (${pct}%)`)
-      },
-    })
+    client = await startLanguageClient({ runtimeUrl, rootUri: ROOT_URI, onProgress: showProgress })
+    applySettings()
+    project.start({ [MAIN_FILE]: initialExample.code, ...initialExample.files })
     runtimeReady = true
-    progressTrack.hidden = true
-    setBusy(false)
-    setStatus('ok', '运行时就绪', '可以开始验证')
     await runVerify()
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)

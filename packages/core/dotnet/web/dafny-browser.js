@@ -181,7 +181,9 @@ export async function createDafny(options = {}) {
      *   `dafny verify --verification-time-limit` (omit/0 for the CLI default
      *   of 30 s, -1 for no limit); counterexamples: ask the solver for a
      *   model on each failed assertion (like --extract-counterexample) and
-     *   attach it to the diagnostic as a list of execution states.
+     *   attach it to the diagnostic as a list of execution states;
+     *   project: null, or JSON {"file": name of the source, "files": {name: text}}
+     *   with the files that `include` can refer to. The other calls take it too.
      */
     verify(source, verifyOptions = {}) {
       if (typeof source !== 'string') {
@@ -191,7 +193,8 @@ export async function createDafny(options = {}) {
       const counterexamples = verifyOptions.counterexamples === true
       const readableNames = verifyOptions.readableNames === true
       const isolateAssertions = verifyOptions.isolateAssertions === true
-      return call('verify', source, { timeLimitSeconds, counterexamples, readableNames, isolateAssertions })
+      const project = verifyOptions.project ?? null
+      return call('verify', source, { project, timeLimitSeconds, counterexamples, readableNames, isolateAssertions })
     },
 
     /**
@@ -200,11 +203,11 @@ export async function createDafny(options = {}) {
      * diagnostics, ... }; execute js + callToMain with dafny-runner.js.
      * Does not verify — run verify() first for `dafny run` semantics.
      */
-    compileToJs(source) {
+    compileToJs(source, project = null) {
       if (typeof source !== 'string') {
         return Promise.reject(new TypeError('Dafny source must be a string.'))
       }
-      return call('compile', source)
+      return call('compile', source, { project })
     },
 
     /**
@@ -212,19 +215,19 @@ export async function createDafny(options = {}) {
      * sections is null to stop at syntax errors, or a JSON array of
      * [firstLine, lineCount] to work around them section by section.
      */
-    symbols(source, sections = null) {
+    symbols(source, sections = null, project = null) {
       if (typeof source !== 'string') {
         return Promise.reject(new TypeError('Dafny source must be a string.'))
       }
-      return call('symbols', source, { sections })
+      return call('symbols', source, { project, sections })
     },
 
     /** Lists the names that can be written at a position of possibly incomplete source. */
-    completions(source, { line, column }, sections = '[]') {
+    completions(source, { line, column }, sections = '[]', project = null) {
       if (typeof source !== 'string') {
         return Promise.reject(new TypeError('Dafny source must be a string.'))
       }
-      return call('completions', source, { line, column, sections })
+      return call('completions', source, { project, line, column, sections })
     },
 
     getLastSmtTranscript() {
