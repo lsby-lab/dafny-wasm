@@ -207,12 +207,24 @@ export async function createDafny(options = {}) {
       return call('compile', source)
     },
 
-    /** Parses and resolves without verifying; returns every symbol occurrence. */
-    symbols(source) {
+    /**
+     * Parses and resolves without verifying; returns every symbol occurrence.
+     * sections is null to stop at syntax errors, or a JSON array of
+     * [firstLine, lineCount] to work around them section by section.
+     */
+    symbols(source, sections = null) {
       if (typeof source !== 'string') {
         return Promise.reject(new TypeError('Dafny source must be a string.'))
       }
-      return call('symbols', source)
+      return call('symbols', source, { sections })
+    },
+
+    /** Lists the names that can be written at a position of possibly incomplete source. */
+    completions(source, { line, column }, sections = '[]') {
+      if (typeof source !== 'string') {
+        return Promise.reject(new TypeError('Dafny source must be a string.'))
+      }
+      return call('completions', source, { line, column, sections })
     },
 
     getLastSmtTranscript() {

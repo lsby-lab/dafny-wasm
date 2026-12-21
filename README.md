@@ -34,11 +34,22 @@ try {
 
 ### 符号查询
 
-`symbols(source)` 只解析和检查类型，不验证。它一次返回源码中的全部符号，适合编辑器的悬停和跳转。每个符号带有精确范围、声明文本和定义位置，行列号从 1 开始，结束位置不含在内。有类型错误时仍会返回符号，有语法错误时列表为空。该接口只在 WASM 后端可用。
+`symbols(source)` 只解析和检查类型，不验证。它一次返回源码中的全部符号，适合编辑器的悬停和跳转。每个符号带有精确范围、声明文本和定义位置，行列号从 1 开始，结束位置不含在内。有类型错误时仍会返回符号，有语法错误时列表为空。传入 `recover: true` 后，有语法错误的地方会被补全或略去，其余代码照常返回符号，`recovered` 为 `true`。该接口只在 WASM 后端可用。
 
 ```js
 let { symbols } = await verifier.symbols(source)
 for (let { range, description, definition } of symbols) console.log(range, description, definition)
+```
+
+源码由几段互相独立的代码拼成时，用 `sections` 给出每段的起始行和行数，一段中的语法错误就不会影响其他段。
+
+### 补全
+
+`completions(source, position)` 列出某个位置可以写的名称：点号之后是成员，其余位置是作用域内的变量、声明和关键字。源码可以是没写完的。结果不按已输入的字母过滤，离光标近的声明排在前面。该接口只在 WASM 后端可用。
+
+```js
+let { items } = await verifier.completions(source, { line: 10, column: 14 })
+for (let { name, kind, description } of items) console.log(name, kind, description)
 ```
 
 ## 浏览器

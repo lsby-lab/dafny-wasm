@@ -346,11 +346,12 @@ public static partial class BrowserApi {
     return path;
   }
 
+  private static readonly Uri SourceUri = new("memory:///input.dfy");
+
   private static async Task<(Microsoft.Dafny.Program? Program, string Stage)> ParseAndResolve(
     string source, DafnyOptions options, BatchErrorReporter reporter) {
-    var uri = new Uri("memory:///input.dfy");
     Microsoft.Dafny.Type.ResetScopes();
-    var parseResult = await ProgramParser.Parse(source, uri, reporter);
+    var parseResult = await ProgramParser.Parse(source, SourceUri, reporter);
     if (reporter.HasErrors) {
       return (parseResult.Program, "parse");
     }

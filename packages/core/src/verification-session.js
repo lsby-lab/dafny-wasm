@@ -19,16 +19,30 @@ export function 创建会话(验证, 释放, 扩展 = {}) {
     return 请求
   }
 
-  function 调用扩展(名称, 源码) {
+  /** 各段转成运行时使用的 [起始行, 行数]；空列表表示整份源码是一段。 */
+  function 转换分段(分段列表 = []) {
+    return JSON.stringify(
+      分段列表.map(({ line, lineCount }) => {
+        if ([line, lineCount].every((值) => Number.isInteger(值) && 值 > 0) === false) {
+          throw new RangeError('A section needs a positive line and lineCount.')
+        }
+        return [line, lineCount]
+      }),
+    )
+  }
+
+  function 调用扩展(名称, 源码, 准备参数 = () => []) {
+    let 参数
     try {
       校验源码(源码)
+      参数 = 准备参数()
     } catch (错误) {
       return Promise.reject(错误)
     }
     if (typeof 扩展[名称] !== 'function') {
       return Promise.reject(new Error(名称 + ' is not supported by this backend.'))
     }
-    return 入队(() => 扩展[名称](源码))
+    return 入队(() => 扩展[名称](源码, ...参数))
   }
 
   return Object.freeze({
@@ -47,8 +61,18 @@ export function 创建会话(验证, 释放, 扩展 = {}) {
     compileToJs(源码) {
       return 调用扩展('compileToJs', 源码)
     },
-    symbols(源码) {
-      return 调用扩展('symbols', 源码)
+    symbols(源码, { recover = false, sections } = {}) {
+      return 调用扩展('symbols', 源码, () => [recover === true ? 转换分段(sections) : null])
+    },
+    completions(源码, 位置, { sections } = {}) {
+      return 调用扩展('completions', 源码, () => {
+        let { line, column } = 位置
+        let 行文本 = Number.isInteger(line) ? 源码.split('\n')[line - 1] : undefined
+        if (行文本 === undefined || Number.isInteger(column) === false || column < 1 || column > 行文本.length + 1) {
+          throw new RangeError('The position is outside the source.')
+        }
+        return [{ line, column }, 转换分段(sections)]
+      })
     },
     cancel() {
       if (已释放 === true) return

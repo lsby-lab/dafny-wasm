@@ -61,11 +61,49 @@ export type SymbolOccurrence = {
   isDefinition: boolean
 }
 
+/** Whole lines of the source; the first line is 1. */
+export type LineRange = {
+  line: number
+  lineCount: number
+}
+
+export type SymbolsOptions = {
+  /** Work around syntax errors instead of returning no symbols. */
+  recover?: boolean
+  /**
+   * Parts of the source that are complete declarations on their own. A syntax error in one part then cannot
+   * affect the others. Lines outside of all parts must be blank. Defaults to the whole source.
+   */
+  sections?: readonly LineRange[]
+}
+
 export type SymbolsResult = {
   resolved: boolean
   /** Symbols are empty when this is "parse"; type errors still yield symbols. */
   stage: string
+  /** The source has syntax errors, and the symbols come from the parts that could be kept. */
+  recovered: boolean
   symbols: SymbolOccurrence[]
+  diagnostics: Diagnostic[]
+}
+
+export type CompletionKind =
+  'variable' | 'field' | 'function' | 'method' | 'constructor' | 'type' | 'module' | 'keyword'
+
+export type CompletionItem = {
+  name: string
+  kind: CompletionKind
+  /** The declaration as shown on hover, or null for keywords and built-in types. */
+  description: string | null
+}
+
+export type CompletionsOptions = Pick<SymbolsOptions, 'sections'>
+
+export type CompletionsResult = {
+  /** Either "completed" or, when Dafny failed internally, "exception". */
+  stage: string
+  /** Not filtered by the letters already typed. The nearest declarations come first. */
+  items: CompletionItem[]
   diagnostics: Diagnostic[]
 }
 
@@ -92,7 +130,12 @@ export type Verifier = {
   verify(source: string, options?: VerifyOptions): Promise<VerifyResult>
   compileToJs(source: string): Promise<CompileToJsResult>
   /** Parses and resolves without verifying. Only the WASM backend supports it. */
-  symbols(source: string): Promise<SymbolsResult>
+  symbols(source: string, options?: SymbolsOptions): Promise<SymbolsResult>
+  /**
+   * Lists members after a dot, and otherwise the names in scope. The source may be incomplete.
+   * Only the WASM backend supports it.
+   */
+  completions(source: string, position: SourcePosition, options?: CompletionsOptions): Promise<CompletionsResult>
   cancel(): void
   dispose(): void
 }

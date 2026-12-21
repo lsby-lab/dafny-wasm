@@ -180,7 +180,18 @@ async function start() {
   const exports = await runtime.getAssemblyExports(config.mainAssemblyName)
 
   self.addEventListener('message', async (event) => {
-    const { id, operation, source, timeLimitSeconds, counterexamples, readableNames, isolateAssertions } = event.data
+    const {
+      id,
+      operation,
+      source,
+      timeLimitSeconds,
+      counterexamples,
+      readableNames,
+      isolateAssertions,
+      line,
+      column,
+      sections,
+    } = event.data
     try {
       let json
       switch (operation) {
@@ -205,7 +216,13 @@ async function start() {
           json = await exports.DafnyBrowser.BrowserApi.CompileToJs(source)
           break
         case 'symbols':
-          json = await exports.DafnyBrowser.BrowserApi.Symbols(source)
+          json =
+            sections === null
+              ? await exports.DafnyBrowser.BrowserApi.Symbols(source)
+              : await exports.DafnyBrowser.BrowserApi.SymbolsWithRecovery(source, sections)
+          break
+        case 'completions':
+          json = await exports.DafnyBrowser.BrowserApi.Completions(source, line, column, sections)
           break
         case 'transcript':
           json = exports.DafnyBrowser.BrowserApi.GetLastSmtTranscript()

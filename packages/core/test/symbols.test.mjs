@@ -56,6 +56,31 @@ test('symbols survive type errors and report the exact error range', async () =>
   assert.ok(错误.end.column > 错误.column)
 })
 
+test('symbols can work around syntax errors', async () => {
+  let 源码 = 程序.replace('n := total;', 'n := Size(')
+  let 结果 = await 验证器.symbols(源码, { recover: true })
+  assert.equal(结果.recovered, true)
+  assert.equal(结果.resolved, false)
+  assert.equal(结果.diagnostics[0].source, 'parser')
+  assert.equal(查找(结果, 10, 16).description, 'function Size(t: Tree): nat')
+  assert.equal(查找(结果, 11, 9).definition.line, 2)
+  assert.equal((await 验证器.symbols(程序, { recover: true })).recovered, false)
+})
+
+test('a broken section does not affect the others', async () => {
+  let 第一段 = 'method Broken() {\n  if true {\n    var x := '
+  let 源码 = 第一段 + '\n' + 程序
+  let sections = [
+    { line: 1, lineCount: 3 },
+    { line: 4, lineCount: 程序.split('\n').length },
+  ]
+  let 结果 = await 验证器.symbols(源码, { recover: true, sections })
+  assert.equal(查找(结果, 1, 8).kind, 'Method')
+  let 其余 = 结果.symbols.filter(({ range }) => range.line > 3)
+  assert.equal(其余.length, (await 验证器.symbols(程序)).symbols.length)
+  await assert.rejects(验证器.symbols(源码, { recover: true, sections: [{ line: 0, lineCount: 1 }] }), RangeError)
+})
+
 test('symbols are empty after a syntax error and the session stays usable', async () => {
   let 结果 = await 验证器.symbols(程序.replace('n := total;', 'n := total.'))
   assert.equal(结果.stage, 'parse')

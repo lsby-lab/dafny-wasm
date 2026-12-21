@@ -1,11 +1,17 @@
 export type {
   CompileToJsResult,
+  CompletionItem,
+  CompletionKind,
+  CompletionsOptions,
+  CompletionsResult,
   CounterexampleState,
   Diagnostic,
+  LineRange,
   ProgressDetail,
   SourcePosition,
   SourceSpan,
   SymbolOccurrence,
+  SymbolsOptions,
   SymbolsResult,
   VerifyOptions,
 } from './index.js'
