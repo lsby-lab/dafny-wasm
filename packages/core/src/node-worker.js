@@ -1,12 +1,10 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import { init } from 'z3-solver'
+import { 执行SMT } from './z3-eval.js'
 
 if (parentPort === null) throw new Error('Dafny worker requires a parent port.')
 
-let [{ dotnet }, { Z3 }] = await Promise.all([
-  import(new URL('_framework/dotnet.js', workerData).href),
-  init(),
-])
+let [{ dotnet }, { em, Z3 }] = await Promise.all([import(new URL('_framework/dotnet.js', workerData).href), init()])
 let 上下文列表 = new Map()
 let 运行时 = await dotnet.create()
 运行时.setModuleImports('dafnyZ3', {
@@ -21,7 +19,7 @@ let 运行时 = await dotnet.create()
         Z3.del_config(配置)
       }
     }
-    return Z3.eval_smtlib2_string(上下文, 代码)
+    return 执行SMT(em, 上下文, 代码)
   },
   close(求解器) {
     let 上下文 = 上下文列表.get(求解器)
@@ -37,9 +35,10 @@ let { DafnyBrowser } = await 运行时.getAssemblyExports(mainAssemblyName)
 
 parentPort.on('message', async ({ id, operation, source, timeLimitSeconds, counterexamples }) => {
   try {
-    let 结果 = operation === 'compile'
-      ? await DafnyBrowser.BrowserApi.CompileToJs(source)
-      : await DafnyBrowser.BrowserApi.VerifyFull(source, timeLimitSeconds, counterexamples, false, false)
+    let 结果 =
+      operation === 'compile'
+        ? await DafnyBrowser.BrowserApi.CompileToJs(source)
+        : await DafnyBrowser.BrowserApi.VerifyFull(source, timeLimitSeconds, counterexamples, false, false)
     parentPort.postMessage({ id, ok: true, result: JSON.parse(结果) })
   } catch (错误) {
     parentPort.postMessage({ id, ok: false, error: String(错误) })

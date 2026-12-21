@@ -59,7 +59,7 @@ pnpm pack
 
 可以把 `DAFNY_CHROMIUM_PATH` 设为本机 Chromium 或 Chrome 的可执行文件路径。设置 `DAFNY_NATIVE_PATH` 后，测试也会验证原生选择和诊断。验证入口接收单文件源码。
 
-`runtime:fetch` 按 `runtime-lock.json` 校验每个上游产物的 SHA-256。社区站点更新后，如果当前产物的字节已经改变，下载会报错。已生成的安装包含有这批运行时文件，可离线复用这些文件。
+`runtime:fetch` 按 `runtime-lock.json` 校验每个上游产物的 SHA-256，再对 `z3-api.js` 应用一处修正，避免 Z3 线程读取 SMT 字符串时内容被覆盖。社区站点更新后，如果当前产物的字节已经改变，下载会报错。已生成的安装包含有这批运行时文件，可离线复用这些文件。
 
 ## 上游实现
 
