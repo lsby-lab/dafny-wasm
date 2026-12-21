@@ -32,6 +32,41 @@ export type Diagnostic = {
   line: number | null
   column: number | null
   counterexample?: CounterexampleState[]
+  /** Exclusive end of the reported range. Only the WASM backend provides it. */
+  end?: SourcePosition
+}
+
+/** One-based line and column, in UTF-16 units. */
+export type SourcePosition = {
+  line: number
+  column: number
+}
+
+export type SourceSpan = {
+  line: number
+  column: number
+  endLine: number
+  /** Exclusive. */
+  endColumn: number
+}
+
+export type SymbolOccurrence = {
+  range: SourceSpan
+  /** Dafny symbol kind such as Function, Method, Variable or EnumMember. */
+  kind: string | null
+  /** The declaration as shown on hover. */
+  description: string | null
+  /** Where the symbol is declared, or null for built-in symbols. */
+  definition: SourceSpan | null
+  isDefinition: boolean
+}
+
+export type SymbolsResult = {
+  resolved: boolean
+  /** Symbols are empty when this is "parse"; type errors still yield symbols. */
+  stage: string
+  symbols: SymbolOccurrence[]
+  diagnostics: Diagnostic[]
 }
 
 export type VerifyResult = {
@@ -56,6 +91,8 @@ export type CompileToJsResult = {
 export type Verifier = {
   verify(source: string, options?: VerifyOptions): Promise<VerifyResult>
   compileToJs(source: string): Promise<CompileToJsResult>
+  /** Parses and resolves without verifying. Only the WASM backend supports it. */
+  symbols(source: string): Promise<SymbolsResult>
   cancel(): void
   dispose(): void
 }

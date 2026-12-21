@@ -74,9 +74,17 @@ jobs:
           appendFileSync(process.env.GITHUB_OUTPUT, `should_run=true\nversion=${version}\ntag=v${version}\n`)
           NODE
 
+  runtime:
+    name: Prepare Dafny runtime
+    needs: version-gate
+    if: needs.version-gate.outputs.should_run == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/runtime.yml
+
   verify:
     name: Verify on ${{ matrix.os }} / Node ${{ matrix.node }}
-    needs: version-gate
+    needs: [version-gate, runtime]
     if: needs.version-gate.outputs.should_run == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20

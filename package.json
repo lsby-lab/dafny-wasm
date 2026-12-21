@@ -10,6 +10,7 @@
   "scripts": {
     "prepare": "husky",
     "runtime:fetch": "pnpm --filter @lsby/dafny-wasm runtime:fetch",
+    "runtime:build": "pnpm --filter @lsby/dafny-wasm runtime:build",
     "test": "pnpm --filter @lsby/dafny-wasm test",
     "pack:core": "pnpm --filter @lsby/dafny-wasm pack",
     "dev:playground": "pnpm --filter @lsby/dafny-wasm-playground dev",

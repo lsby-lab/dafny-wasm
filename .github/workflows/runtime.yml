@@ -1,0 +1,77 @@
+name: Runtime
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'packages/core/dotnet/**'
+      - 'packages/core/src/z3-eval.js'
+      - 'packages/core/tools/build-runtime.mjs'
+      - 'packages/core/tools/runtime-files.mjs'
+      - 'packages/core/package.json'
+      - '.github/workflows/runtime.yml'
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runtime:
+    name: Build Dafny runtime
+    if: github.repository == 'lsby-lab/dafny-wasm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # 发布流程和推送可能同时触发构建；排队执行，后到的会发现运行时已经发布。
+    concurrency:
+      group: dafny-runtime
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - id: lookup
+        run: |
+          set -euo pipefail
+          tag=$(node packages/core/tools/fetch-runtime.mjs --tag)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag is already published."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.lookup.outputs.exists == 'false'
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: packages/core/dotnet/global.json
+      - if: steps.lookup.outputs.exists == 'false'
+        working-directory: packages/core/dotnet
+        run: dotnet workload install wasm-tools --skip-manifest-update
+      - if: steps.lookup.outputs.exists == 'false'
+        run: |
+          npm install --global pnpm@9.5.0
+          pnpm install --frozen-lockfile
+          pnpm runtime:build
+      - name: Test the new runtime
+        if: steps.lookup.outputs.exists == 'false'
+        working-directory: packages/core
+        run: node --test test/node.test.mjs test/symbols.test.mjs test/z3-eval.test.mjs
+      - name: Publish the runtime
+        if: steps.lookup.outputs.exists == 'false'
+        env:
+          TAG: ${{ steps.lookup.outputs.tag }}
+        run: |
+          set -euo pipefail
+          tar -czf "$RUNNER_TEMP/dafny-runtime.tar.gz" -C packages/core runtime
+          gh release create "$TAG" "$RUNNER_TEMP/dafny-runtime.tar.gz" \
+            --target "$GITHUB_SHA" --title "$TAG" --latest=false --prerelease \
+            --notes "Dafny WASM runtime used by pnpm runtime:fetch. Not a package release."

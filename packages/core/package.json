@@ -30,6 +30,7 @@
   ],
   "scripts": {
     "runtime:fetch": "node tools/fetch-runtime.mjs",
+    "runtime:build": "node tools/build-runtime.mjs",
     "test": "node --test test/*.test.mjs",
     "prepack": "node tools/fetch-runtime.mjs --check"
   },
@@ -37,6 +38,7 @@
     "z3-solver": "4.16.0"
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
     "playwright-core": "1.61.1"
   }
 }

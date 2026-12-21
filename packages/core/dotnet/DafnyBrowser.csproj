@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+    <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <WasmMainJSPath>wwwroot/verification-worker.js</WasmMainJSPath>
+    <!-- Dafny and Boogie use reflection, so trimming breaks them. -->
+    <PublishTrimmed>false</PublishTrimmed>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- tools/build-runtime.mjs checks out the pinned Dafny sources here. -->
+    <DafnySource>../.build/dafny/Source</DafnySource>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(DafnySource)/DafnyCore/DafnyCore.csproj">
+      <AdditionalProperties>SkipDafnyRuntimeJar=true</AdditionalProperties>
+    </ProjectReference>
+    <EmbeddedResource Include="$(DafnySource)/DafnyCore/DafnyPrelude.bpl">
+      <LogicalName>DafnyBrowser.DafnyPrelude.bpl</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(DafnySource)/DafnyRuntime/DafnyRuntimeJs/DafnyRuntime.js">
+      <LogicalName>DafnyBrowser.DafnyRuntime.js</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+</Project>

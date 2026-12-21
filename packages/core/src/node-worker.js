@@ -35,10 +35,10 @@ let { DafnyBrowser } = await 运行时.getAssemblyExports(mainAssemblyName)
 
 parentPort.on('message', async ({ id, operation, source, timeLimitSeconds, counterexamples }) => {
   try {
-    let 结果 =
-      operation === 'compile'
-        ? await DafnyBrowser.BrowserApi.CompileToJs(source)
-        : await DafnyBrowser.BrowserApi.VerifyFull(source, timeLimitSeconds, counterexamples, false, false)
+    let 结果
+    if (operation === 'compile') 结果 = await DafnyBrowser.BrowserApi.CompileToJs(source)
+    else if (operation === 'symbols') 结果 = await DafnyBrowser.BrowserApi.Symbols(source)
+    else 结果 = await DafnyBrowser.BrowserApi.VerifyFull(source, timeLimitSeconds, counterexamples, false, false)
     parentPort.postMessage({ id, ok: true, result: JSON.parse(结果) })
   } catch (错误) {
     parentPort.postMessage({ id, ok: false, error: String(错误) })

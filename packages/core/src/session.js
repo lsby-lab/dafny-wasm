@@ -21,6 +21,7 @@ export async function 打开验证器(创建工作线程, 选项) {
   }
   return 创建会话(验证器.verify, 验证器.terminate, {
     compileToJs: 验证器.compileToJs,
+    symbols: 验证器.symbols,
     cancel: 验证器.cancel,
   })
 }

@@ -3,10 +3,19 @@ export type {
   CounterexampleState,
   Diagnostic,
   ProgressDetail,
+  SourcePosition,
+  SourceSpan,
+  SymbolOccurrence,
+  SymbolsResult,
   VerifyOptions,
 } from './index.js'
 
-import type { CreateVerifierOptions as WasmOptions, Verifier as WasmVerifier, VerifyOptions, VerifyResult as WasmResult } from './index.js'
+import type {
+  CreateVerifierOptions as WasmOptions,
+  Verifier as WasmVerifier,
+  VerifyOptions,
+  VerifyResult as WasmResult,
+} from './index.js'
 
 export type CreateVerifierOptions = WasmOptions & {
   /** Auto uses an installed Dafny when available and otherwise starts WASM. */

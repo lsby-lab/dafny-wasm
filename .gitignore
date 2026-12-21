@@ -1,4 +1,7 @@
 node_modules/
 runtime/
+.build/
+bin/
+obj/
 dist/
 *.tgz

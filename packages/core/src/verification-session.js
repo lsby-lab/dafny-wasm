@@ -12,8 +12,23 @@ export function 创建会话(验证, 释放, 扩展 = {}) {
       if (已释放 === true) throw new Error('The Dafny verifier has been disposed.')
       return 任务()
     })
-    队列 = 请求.then(() => {}, () => {})
+    队列 = 请求.then(
+      () => {},
+      () => {},
+    )
     return 请求
+  }
+
+  function 调用扩展(名称, 源码) {
+    try {
+      校验源码(源码)
+    } catch (错误) {
+      return Promise.reject(错误)
+    }
+    if (typeof 扩展[名称] !== 'function') {
+      return Promise.reject(new Error(名称 + ' is not supported by this backend.'))
+    }
+    return 入队(() => 扩展[名称](源码))
   }
 
   return Object.freeze({
@@ -30,15 +45,10 @@ export function 创建会话(验证, 释放, 扩展 = {}) {
       return 入队(() => 验证(源码, { timeLimitSeconds, counterexamples: counterexamples === true }))
     },
     compileToJs(源码) {
-      try {
-        校验源码(源码)
-      } catch (错误) {
-        return Promise.reject(错误)
-      }
-      if (typeof 扩展.compileToJs !== 'function') {
-        return Promise.reject(new Error('compileToJs is not supported by this backend.'))
-      }
-      return 入队(() => 扩展.compileToJs(源码))
+      return 调用扩展('compileToJs', 源码)
+    },
+    symbols(源码) {
+      return 调用扩展('symbols', 源码)
     },
     cancel() {
       if (已释放 === true) return
